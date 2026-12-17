@@ -107,7 +107,17 @@ export const PARK_CENTER = { x: 38.5, z: 38.5 };
 
 export const SHOP_SIGNS = ['PAWS CAFE', 'BONE & CO', 'FETCH MARKET', 'TREAT SHOP', 'VET', 'GROOMING', 'DOG BAKERY', 'LEASH & CO'];
 
+export interface FoodPiece {
+  id: string;
+  x: number;
+  z: number;
+  /** 0 burger, 1 bone, 2 pizza slice, 3 fish */
+  kind: number;
+}
+
 export interface HubLayout {
+  trashCans: PropPoint[];
+  food: FoodPiece[];
   blocks: BlockInfo[];
   buildings: BuildingDef[];
   trees: PropPoint[];
@@ -175,6 +185,8 @@ export function generateHubLayout(seed = 20260601): HubLayout {
     bins: [],
     stalls: [],
     hydrants: [],
+    trashCans: [],
+    food: [],
     hurdles: [],
     fences: [],
     obstacles: [],
@@ -445,6 +457,38 @@ export function generateHubLayout(seed = 20260601): HubLayout {
       }
     }
   }
+  // Trash cans along the sidewalks and around the plaza, each with food scraps lying around it.
+  {
+    const crng = mulberry32(seed + 99);
+    const cr = (a: number, b: number) => a + crng() * (b - a);
+    const spots: { x: number; z: number }[] = [];
+    layout.blocks.forEach((b, bi) => {
+      const r = b.rect;
+      const inset = 1.65;
+      for (let k = 0; k < 2; k++) {
+        const side = (bi + k * 2 + (bi % 3)) % 4;
+        const t = cr(0.2, 0.8);
+        if (side === 0) spots.push({ x: r.minX + (r.maxX - r.minX) * t, z: r.minZ + inset });
+        else if (side === 1) spots.push({ x: r.minX + (r.maxX - r.minX) * t, z: r.maxZ - inset });
+        else if (side === 2) spots.push({ x: r.minX + inset, z: r.minZ + (r.maxZ - r.minZ) * t });
+        else spots.push({ x: r.maxX - inset, z: r.minZ + (r.maxZ - r.minZ) * t });
+      }
+    });
+    for (const [x, z] of [[15.6, 4], [-15.6, -4], [4, 15.6], [-4, -15.6]] as const) spots.push({ x, z });
+    for (const s of spots) {
+      if (!tryAdd(box(s.x, s.z, 0.32, 0.32, 0.95), 0.7)) continue;
+      const ci = layout.trashCans.length;
+      layout.trashCans.push({ x: s.x, z: s.z, rot: crng() * 6.28, variant: ci % 3 });
+      for (let k = 0; k < 3; k++) {
+        const a = (k / 3) * Math.PI * 2 + cr(-0.4, 0.4);
+        const d = cr(0.85, 1.35);
+        const fx = s.x + Math.cos(a) * d;
+        const fz = s.z + Math.sin(a) * d;
+        if (obs.some((o) => overlaps(box(fx, fz, 0.15, 0.15, 0.1), o, 0.1))) continue;
+        layout.food.push({ id: `food_${ci}_${k}`, x: fx, z: fz, kind: Math.floor(crng() * 4) });
+      }
+    }
+  }
   // Decorative hydrants on block corners
   for (const bx of [-75, 0, 75]) {
     for (const bz of [-75, 0, 75]) {
@@ -452,6 +496,17 @@ export function generateHubLayout(seed = 20260601): HubLayout {
       const cz = bz + (bz === 0 ? 9.2 : 7.2);
       if (Math.hypot(cx, cz) > 20) layout.hydrants.push({ x: cx, z: cz, rot: 0, variant: 0 });
     }
+  }
+  // Fences block movement (thin boxes). Low ones can be jumped over; tall ones only via the gates.
+  for (const f of layout.fences) {
+    const t = 0.1;
+    obs.push({
+      minX: Math.min(f.x0, f.x1) - t,
+      maxX: Math.max(f.x0, f.x1) + t,
+      minZ: Math.min(f.z0, f.z1) - t,
+      maxZ: Math.max(f.z0, f.z1) + t,
+      height: f.h,
+    });
   }
   return layout;
 }

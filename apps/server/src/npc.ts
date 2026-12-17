@@ -3,8 +3,9 @@ import {
   BASE_PLAYER_RADIUS,
   BREEDS,
   CHAMPION_STAT_BONUS,
-  HUB_BOUNDS,
-  HUB_OBSTACLES,
+  WORLD_BOUNDS,
+  WORLD_GRID,
+  WORLD_OBSTACLES,
   NPC_LEASH_M,
   NPC_SIGHT_M,
   SIZE_CLASSES,
@@ -47,12 +48,30 @@ function pickBreedId(): string {
   return pool[Math.floor(Math.random() * pool.length)].id;
 }
 
+/** True when (x, z) is within `m` metres of any collider (uses the world grid). */
+function isBlocked(x: number, z: number, m: number): boolean {
+  const g = WORLD_GRID;
+  const c0 = Math.max(0, Math.floor((x - m - g.minX) / g.cell));
+  const c1 = Math.min(g.cols - 1, Math.floor((x + m - g.minX) / g.cell));
+  const r0 = Math.max(0, Math.floor((z - m - g.minZ) / g.cell));
+  const r1 = Math.min(g.rows - 1, Math.floor((z + m - g.minZ) / g.cell));
+  for (let r = r0; r <= r1; r++)
+    for (let c = c0; c <= c1; c++)
+      for (const i of g.cells[r * g.cols + c]) {
+        const o = WORLD_OBSTACLES[i];
+        if (x > o.minX - m && x < o.maxX + m && z > o.minZ - m && z < o.maxZ + m) return true;
+      }
+  return false;
+}
+
 function pickSpawnPoint(): { x: number; z: number } {
   for (let i = 0; i < 40; i++) {
-    const x = rand(HUB_BOUNDS.minX + 5, HUB_BOUNDS.maxX - 5);
-    const z = rand(HUB_BOUNDS.minZ + 5, HUB_BOUNDS.maxZ - 5);
+    // 60% of dogs live in or just around the city so there is always someone to meet; the rest roam the wider world.
+    const near = Math.random() < 0.6;
+    const x = near ? rand(-170, 170) : rand(WORLD_BOUNDS.minX + 15, WORLD_BOUNDS.maxX - 15);
+    const z = near ? rand(-170, 170) : rand(WORLD_BOUNDS.minZ + 15, WORLD_BOUNDS.maxZ - 15);
     if (isInSafeZone(x, z) || Math.hypot(x, z) < 30) continue;
-    if (HUB_OBSTACLES.some((o) => x > o.minX - 2 && x < o.maxX + 2 && z > o.minZ - 2 && z < o.maxZ + 2)) continue;
+    if (isBlocked(x, z, 2.5)) continue;
     return { x, z };
   }
   return { x: 60, z: 60 };
@@ -119,6 +138,22 @@ export interface NpcDecision {
 const scaleOf = (breedId: string) => SIZE_CLASSES[getBreed(breedId).sizeClass].modelScale;
 const headingTo = (fx: number, fz: number, tx: number, tz: number) => Math.atan2(tx - fx, tz - fz);
 const STOP: NpcDecision['input'] = { moveX: 0, moveZ: 0, yaw: 0, sprint: false, jump: false };
+
+/** True when the NPC was trying to move but barely progressed over the last ~0.5 s (blocked by a fence or wall). */
+function isStuck(ai: NpcActor['ai'], x: number, z: number, now: number): boolean {
+  if (ai.stuckAt === undefined || now - ai.stuckAt > 1500) {
+    ai.stuckAt = now;
+    ai.stuckX = x;
+    ai.stuckZ = z;
+    return false;
+  }
+  if (now - ai.stuckAt < 500) return false;
+  const stuck = Math.hypot(x - (ai.stuckX ?? x), z - (ai.stuckZ ?? z)) < 0.35;
+  ai.stuckAt = now;
+  ai.stuckX = x;
+  ai.stuckZ = z;
+  return stuck;
+}
 
 /** Behavior per DESIGN.md 8.7: wander -> (warn) -> chase -> fight, with leash and flee. */
 export function thinkNpc(npc: NpcActor, players: PlayerActor[], now: number): NpcDecision {
@@ -198,7 +233,9 @@ export function thinkNpc(npc: NpcActor, players: PlayerActor[], now: number): Np
     const yaw = Math.atan2(dx, dz);
     const reach = BITE_RANGE_M * myScale + BASE_PLAYER_RADIUS * scaleOf(target.dog.breedId);
     if (dist <= reach * 0.85) return { input: { ...STOP, yaw }, wantBite: true, growl: false };
-    return { input: { moveX: 0, moveZ: 1, yaw, sprint: false, jump: dist > 8 && Math.random() < 0.01 }, wantBite: false, growl };
+    // Blocked while chasing: hop (low fences can be cleared, walls cannot).
+    const hop = isStuck(ai, me.x, me.z, now);
+    return { input: { moveX: 0, moveZ: 1, yaw, sprint: false, jump: hop }, wantBite: false, growl };
   }
 
   // Wander
@@ -208,9 +245,15 @@ export function thinkNpc(npc: NpcActor, players: PlayerActor[], now: number): Np
     ai.idleUntil = now + rand(1000, 4000);
     ai.wanderUntil = now + 8000;
     ai.wanderTarget = {
-      x: Math.min(HUB_BOUNDS.maxX - 5, Math.max(HUB_BOUNDS.minX + 5, ai.home.x + rand(-25, 25))),
-      z: Math.min(HUB_BOUNDS.maxZ - 5, Math.max(HUB_BOUNDS.minZ + 5, ai.home.z + rand(-25, 25))),
+      x: Math.min(WORLD_BOUNDS.maxX - 5, Math.max(WORLD_BOUNDS.minX + 5, ai.home.x + rand(-25, 25))),
+      z: Math.min(WORLD_BOUNDS.maxZ - 5, Math.max(WORLD_BOUNDS.minZ + 5, ai.home.z + rand(-25, 25))),
     };
+    return { input: STOP, wantBite: false, growl: false };
+  }
+  if (isStuck(ai, me.x, me.z, now)) {
+    // Blocked on the way: give up on this target and pick another after a pause.
+    ai.wanderTarget = undefined;
+    ai.idleUntil = now + 300;
     return { input: STOP, wantBite: false, growl: false };
   }
   return {

@@ -3,8 +3,10 @@ import { Client, type Room } from 'colyseus.js';
 import {
   BREEDS,
   C2S,
-  HUB_BOUNDS,
-  HUB_OBSTACLES,
+  zoneAt,
+  WORLD_BOUNDS,
+  WORLD_GRID,
+  WORLD_OBSTACLES,
   INPUT_DT,
   PROTOCOL_VERSION,
   S2C,
@@ -17,11 +19,13 @@ import {
   type MoveInput,
   type MoveState,
 } from '@dog/shared';
-import { TEMPERAMENT_COLOR, animateDog, createDogMesh, setHpBar, type DogView } from './dogMesh';
+import { TEMPERAMENT_COLOR, animateDog, animateHuman, createDogMesh, createHumanMesh, setHpBar, type DogView } from './dogMesh';
 import { buildHub } from './hub';
 import { settings, changed, onSettingsChange } from './settings';
 import { initSettingsUi } from './settingsUi';
-import { drawMinimap, type MapDot } from './minimap';
+import { initMissionBoard } from './missionBoard';
+import { createCarMesh } from './vehicleMesh';
+import { drawMinimap, type MapDot, type MapPoint } from './minimap';
 
 // Production: same origin as the page (works behind HTTPS tunnels). Dev: local server.
 const SERVER_URL =
@@ -85,6 +89,21 @@ interface Floater {
   born: number;
 }
 const floaters: Floater[] = [];
+function renderMissionPanel() {
+  const el = $('mission');
+  if (!mission.id) {
+    el.innerHTML = '<b>No mission</b><small>Press <b style="display:inline">M</b> to pick one.</small>';
+    return;
+  }
+  const bar = mission.target > 0 ? `${mission.progress}/${mission.target}` : '';
+  const verb = mission.carrying ? ' (carrying!)' : '';
+  el.innerHTML = `<b>${mission.name}</b>${bar}${verb}<span id="mtimer"></span><br /><small>${mission.text}</small>`;
+}
+function updateMissionTimer() {
+  const t = document.getElementById('mtimer');
+  if (t) t.textContent = `  ⏱ ${Math.max(0, Math.ceil((mission.endsAt - Date.now()) / 1000))}s`;
+}
+
 function floatText(text: string, pos: THREE.Vector3, mine: boolean) {
   const el = document.createElement('div');
   el.className = `dmg${mine ? ' me' : ''}`;
@@ -110,19 +129,23 @@ function toggleCamera() {
   changed();
   toast(settings.cameraMode === 'follow' ? 'Camera: looking where you head' : 'Camera: front view (see its face)');
 }
-const locked = () => document.pointerLockElement === renderer.domElement;
-const settingsUi = initSettingsUi(() => renderer.domElement.requestPointerLock());
+const settingsUi = initSettingsUi(() => {});
 document.getElementById('gear')!.addEventListener('click', () => {
-  document.exitPointerLock();
+  keys.clear();
   settingsUi.open();
 });
-// Releasing the mouse (Esc) opens the panel; keep keys from sticking while it is open.
-document.addEventListener('pointerlockchange', () => {
-  if (!locked()) {
-    keys.clear();
-    if (!settingsUi.isOpen()) settingsUi.open();
-  }
-});
+const board = initMissionBoard(
+  (id) => room?.send(C2S.missionAccept, { missionId: id }),
+  () => room?.send(C2S.missionAbandon),
+  () => {},
+);
+const overlayOpen = () => settingsUi.isOpen() || board.isOpen();
+function toggleBoard() {
+  if (board.isOpen()) return board.close();
+  if (settingsUi.isOpen()) return;
+  keys.clear();
+  board.open(mission.id, completedMissions);
+}
 const fpsEl = document.getElementById('fps')!;
 const helpEl = document.getElementById('help');
 function applySettings() {
@@ -133,36 +156,48 @@ function applySettings() {
 }
 onSettingsChange(applySettings);
 applySettings();
+let lastBiteAt = 0;
 addEventListener('keydown', (e) => {
-  keys.add(e.code);
-  if (e.code === 'Space') {
-    jumpQueued = true;
-    e.preventDefault();
-  }
-  if (e.code === 'KeyE' && !e.repeat) sendAction('pee');
-  if (e.code === 'KeyC' && !e.repeat) toggleCamera();
-  if (e.code === 'KeyS' && !e.repeat) heading += Math.PI; // u-turn
-  if (e.code === 'Escape') settingsUi.open();
-});
-addEventListener('keyup', (e) => keys.delete(e.code));
-renderer.domElement.addEventListener('mousedown', (e) => {
-  if (!locked()) {
-    renderer.domElement.requestPointerLock();
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return; // typing in settings
+  if (e.code === 'Escape') {
+    if (board.isOpen()) board.close();
+    else if (settingsUi.isOpen()) settingsUi.close();
+    else {
+      keys.clear();
+      settingsUi.open();
+    }
     return;
   }
-  if (e.button === 0) sendAction('bite');
+  if (e.code === 'KeyM' && !e.repeat) return toggleBoard();
+  if (overlayOpen()) return;
+  keys.add(e.code);
+  if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
+  if (e.code === 'Space') jumpQueued = true;
+  if (e.code === 'KeyJ' && performance.now() - lastBiteAt > 250) {
+    lastBiteAt = performance.now();
+    sendAction('bite');
+  }
+  if (e.code === 'KeyK' && !e.repeat) sendAction('interact');
+  if (e.code === 'KeyQ' && !e.repeat) sendAction('bark');
+  if (e.code === 'KeyE' && !e.repeat) sendAction('pee');
+  if (e.code === 'KeyC' && !e.repeat) toggleCamera();
 });
-addEventListener('mousemove', (e) => {
-  if (!locked()) return;
-  const k = 0.0025 * settings.sensitivity;
-  // Follow: mouse right turns the dog right (heading falls). Front: the view is mirrored.
-  heading += (settings.cameraMode === 'follow' ? -1 : 1) * e.movementX * k;
-  camPitch = Math.min(1.05, Math.max(-0.2, camPitch + (settings.invertY ? -1 : 1) * e.movementY * k));
-  settings.camHeight = camPitch;
-});
+addEventListener('keyup', (e) => keys.delete(e.code));
+addEventListener('blur', () => keys.clear());
 
 // ---------- game state ----------
+interface Snap {
+  t: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
 interface Remote {
+  role: string;
+  champion: boolean;
+  name: string;
+  buf: Snap[];
   view: DogView;
   target: THREE.Vector3;
   targetYaw: number;
@@ -192,12 +227,13 @@ const paramsFor = (breedId: string) => {
   return {
     stats: b.stats,
     modelScale: SIZE_CLASSES[b.sizeClass].modelScale,
-    bounds: HUB_BOUNDS,
-    obstacles: HUB_OBSTACLES,
+    bounds: WORLD_BOUNDS,
+    obstacles: WORLD_OBSTACLES,
+    grid: WORLD_GRID,
   };
 };
 
-function sendAction(type: 'bite' | 'pee') {
+function sendAction(type: 'bite' | 'pee' | 'interact' | 'bark') {
   if (!room || myStatus === 'downed') return;
   room.send(C2S.action, { type });
   if (type === 'bite') {
@@ -228,7 +264,7 @@ function gatherInput(): MoveInput {
   // A tiny forward nudge lets the server apply the new facing while standing still.
   const turning = heading !== lastSentHeading;
   lastSentHeading = heading;
-  return { seq: ++seq, dt: INPUT_DT, moveX: 0, moveZ: up ? 1 : turning ? 0.002 : 0, yaw: heading, sprint, jump };
+  return { seq: ++seq, dt: INPUT_DT, moveX: 0, moveZ: up ? 1 : down ? -0.7 : turning ? 0.002 : 0, yaw: heading, sprint, jump };
 }
 
 function reconcile(server: any) {
@@ -240,9 +276,15 @@ function reconcile(server: any) {
   const params = paramsFor(myBreedId);
   if (server.status !== 'downed') for (const input of pending) s = stepMovement(s, input, params);
   const err = Math.hypot(s.x - cur.x, s.z - cur.z);
-  if (err > 0.02) {
+  if (err > 1.5) {
+    // Big disagreement (teleport, respawn, blocked by something the server saw): snap.
     cur = s;
-    prev = err > 3 ? s : prev;
+    prev = s;
+  } else if (err > 0.01) {
+    // Small drift: ease toward the server so corrections are invisible instead of a per-snapshot snap.
+    const k = err > 0.4 ? 0.5 : 0.2;
+    cur = { ...cur, x: cur.x + (s.x - cur.x) * k, z: cur.z + (s.z - cur.z) * k, stamina: s.stamina };
+    if (Math.abs(s.y - cur.y) > 0.3) cur = { ...cur, y: s.y, vy: s.vy };
   } else {
     cur = { ...cur, stamina: s.stamina };
   }
@@ -274,8 +316,12 @@ function syncRemotes(state: any) {
   const seen = new Set<string>();
   let players = 0;
   let npcs = 0;
+  let people = 0;
+  let cars = 0;
   state.dogs.forEach((dog: any, id: string) => {
     if (dog.kind === 'npc') npcs++;
+    else if (dog.kind === 'human') people++;
+    else if (dog.kind === 'vehicle') cars++;
     else players++;
     if (id === myId) {
       reconcile(dog);
@@ -290,17 +336,19 @@ function syncRemotes(state: any) {
     let r = remotes.get(id);
     if (!r || r.breedId !== dog.breedId) {
       if (r) scene.remove(r.view.group);
-      const view = createDogMesh(getBreed(dog.breedId), lookFor(dog));
+      const view = dog.kind === 'vehicle' ? createCarMesh(Number(String(dog.name).replace('car', '')) || 0) : dog.kind === 'human' ? createHumanMesh(id, dog.temperament, dog.name) : createDogMesh(getBreed(dog.breedId), lookFor(dog));
       view.group.position.set(dog.x, dog.y, dog.z);
       scene.add(view.group);
-      r = { view, target: new THREE.Vector3(), targetYaw: dog.yaw, breedId: dog.breedId, kind: dog.kind, anim: 'idle', status: 'alive' };
+      r = { role: dog.kind === 'human' ? dog.temperament : '', champion: !!dog.champion, name: dog.name, buf: [], view, target: new THREE.Vector3(), targetYaw: dog.yaw, breedId: dog.breedId, kind: dog.kind, anim: 'idle', status: 'alive' };
       remotes.set(id, r);
     }
     r.target.set(dog.x, dog.y, dog.z);
     r.targetYaw = dog.yaw;
+    r.buf.push({ t: performance.now(), x: dog.x, y: dog.y, z: dog.z, yaw: dog.yaw });
+    if (r.buf.length > 12) r.buf.shift();
     r.anim = dog.anim;
     r.status = dog.status;
-    setHpBar(r.view, dog.hp / dog.maxHp, dog.kind === 'player');
+    if (dog.kind !== 'human' && dog.kind !== 'vehicle') setHpBar(r.view, dog.hp / dog.maxHp, dog.kind === 'player');
   });
   for (const [id, r] of remotes) {
     if (!seen.has(id)) {
@@ -308,7 +356,7 @@ function syncRemotes(state: any) {
       remotes.delete(id);
     }
   }
-  statusEl.textContent = `${players} player${players === 1 ? '' : 's'} · ${npcs} NPC dogs in Doghouse Alley`;
+  statusEl.textContent = `${players} player${players === 1 ? '' : 's'} · ${npcs} NPC dogs · ${people} people · ${cars} cars in Doghouse Alley`;
 }
 
 function dogPosition(id: string): THREE.Vector3 | null {
@@ -333,13 +381,48 @@ function wireEvents(r: Room) {
   r.onMessage(S2C.notice, (m: { text: string }) => toast(m.text));
   r.onMessage(S2C.downed, () => {});
   r.onMessage(S2C.respawn, () => {});
-  r.onMessage(S2C.missionUpdate, (m: { missionId: string; progress: number; target: number; marked?: string[] }) => {
-    markedPoles = new Set(m.marked ?? []);
-    $('mission').innerHTML = `<b>Mark Your Territory</b>Poles marked: ${m.progress}/${m.target}<br /><small>Stand by a red hydrant (yellow ring) and press E</small>`;
+  r.onMessage(S2C.missionUpdate, (m: any) => {
+    const marked: string[] = m.marked ?? [];
+    const grew = marked.length > markedPoles.size && m.missionId === mission.id;
+    markedPoles = new Set(marked);
+    const pee = m.missionId === 'mark_territory';
+    hub.setPoleRings(pee);
+    hub.setMarked(pee ? markedPoles : new Set());
+    const pts: MapPoint[] = (m.points ?? []).map((p: any) => ({ x: p.x, z: p.z, done: p.done }));
+    hub.setBeacons(
+      pee
+        ? []
+        : (m.points ?? []).filter((p: any) => !p.done).map((p: any) => ({ x: p.x, z: p.z, color: m.missionId === 'fountain_tour' ? 0x38b6ff : m.missionId === 'park_race' ? 0xff9f1c : 0xffd23f })),
+    );
+    if (grew && pee) toast(`✓ Hydrant marked! ${m.progress}/${m.target}`, 'good');
+    else if (m.missionId && m.missionId === mission.id && m.progress > mission.progress && !pee) toast(`✓ ${m.progress}/${m.target}`, 'good');
+    if (m.carrying && m.missionId === mission.id && !mission.carrying) banner('Got it!');
+    mission = {
+      id: m.missionId ?? null,
+      name: m.name ?? '',
+      text: m.text ?? '',
+      progress: m.progress ?? 0,
+      target: m.target ?? 0,
+      points: pts,
+      role: m.role ?? null,
+      carrying: !!m.carrying,
+      endsAt: m.endsAt ?? 0,
+    };
+    renderMissionPanel();
   });
-  r.onMessage(S2C.missionComplete, (m: { xp: number }) => {
+  r.onMessage(S2C.missionComplete, (m: { missionId: string; xp: number }) => {
     banner('Mission complete!');
-    toast(`Mark Your Territory complete: +${m.xp} XP`, 'good');
+    toast(`Mission complete: +${m.xp} XP. Press M for the next one.`, 'good');
+  });
+  r.onMessage(S2C.missionLog, (m: { completed: string[] }) => {
+    completedMissions = new Set(m.completed);
+  });
+  r.onMessage(S2C.food, (m: { eaten: string[] }) => {
+    hub.setFoodEaten(new Set(m.eaten));
+  });
+  r.onMessage(S2C.say, (m: { humanId: string | null; text: string }) => {
+    const h = m.humanId ? remotes.get(m.humanId) : undefined;
+    toast(h ? `${h.name}: ${m.text}` : m.text);
   });
 }
 
@@ -373,9 +456,16 @@ function clampCameraDistance(t: THREE.Vector3, dx: number, dy: number, dz: numbe
     const y = t.y + dy * d;
     const z = t.z + dz * d;
     if (y < 0.4) return Math.max(MIN, d - 0.3);
-    for (const o of HUB_OBSTACLES) {
-      if (x > o.minX - 0.35 && x < o.maxX + 0.35 && z > o.minZ - 0.35 && z < o.maxZ + 0.35 && y < o.height + 0.3) {
-        return Math.max(MIN, d - 0.3);
+    const g = WORLD_GRID;
+    const cx = Math.floor((x - g.minX) / g.cell);
+    const cz = Math.floor((z - g.minZ) / g.cell);
+    if (cx >= 0 && cz >= 0 && cx < g.cols && cz < g.rows) {
+      for (const i of g.cells[cz * g.cols + cx]) {
+        const o = WORLD_OBSTACLES[i];
+        if (o.height > 40) continue; // water: the camera may hang over it
+        if (x > o.minX - 0.35 && x < o.maxX + 0.35 && z > o.minZ - 0.35 && z < o.maxZ + 0.35 && y < o.height + 0.3) {
+          return Math.max(MIN, d - 0.3);
+        }
       }
     }
   }
@@ -384,7 +474,23 @@ function clampCameraDistance(t: THREE.Vector3, dx: number, dy: number, dz: numbe
 
 // ---------- main loop ----------
 const tmp = new THREE.Vector3();
+const INTERP_DELAY_MS = 100;
+interface MissionView {
+  id: string | null;
+  name: string;
+  text: string;
+  progress: number;
+  target: number;
+  points: MapPoint[];
+  role: string | null;
+  carrying: boolean;
+  endsAt: number;
+}
+let mission: MissionView = { id: null, name: '', text: '', progress: 0, target: 0, points: [], role: null, carrying: false, endsAt: 0 };
+let completedMissions = new Set<string>();
 let markedPoles = new Set<string>();
+let currentZone = '';
+let slowTime = 0;
 let fpsAcc = 0;
 let fpsN = 0;
 function frame(now: number) {
@@ -418,15 +524,35 @@ function frame(now: number) {
   const mySpeed = Math.hypot(cur.x - prev.x, cur.z - prev.z) / INPUT_DT;
   animateDog(my, mySpeed, dt, now / 1000, now < myAnimOverrideUntil ? 'bite' : myAnim, myStatus);
 
+  // Remote dogs: render ~100 ms in the past and interpolate between the two surrounding snapshots,
+  // so 20 Hz server updates look like smooth motion instead of stepping.
+  const renderT = performance.now() - INTERP_DELAY_MS;
   for (const r of remotes.values()) {
     const g = r.view.group;
-    const k = 1 - Math.exp(-dt * 14);
     const before = g.position.clone();
-    g.position.lerp(r.target, k);
-    let dy = r.targetYaw - g.rotation.y;
+    const buf = r.buf;
+    if (buf.length === 0) continue;
+    let i = buf.length - 1;
+    while (i > 0 && buf[i - 1].t > renderT) i--;
+    const b = buf[i];
+    const a = i > 0 ? buf[i - 1] : b;
+    const span = b.t - a.t;
+    const f = span > 1 && renderT > a.t ? Math.min(1, (renderT - a.t) / span) : renderT >= b.t ? 1 : 0;
+    // A big jump between snapshots is a teleport (car wrapping at the map edge): don't slide across the map.
+    const jump = Math.hypot(b.x - a.x, b.z - a.z) > 20;
+    const ff = jump ? (f < 0.5 ? 0 : 1) : f;
+    const nx = a.x + (b.x - a.x) * ff;
+    const ny = a.y + (b.y - a.y) * ff;
+    const nz = a.z + (b.z - a.z) * ff;
+    g.position.set(nx, ny, nz);
+    let dy = a.yaw + Math.atan2(Math.sin(b.yaw - a.yaw), Math.cos(b.yaw - a.yaw)) * f - g.rotation.y;
     dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-    g.rotation.y += dy * k;
-    animateDog(r.view, g.position.distanceTo(before) / Math.max(dt, 1e-4), dt, now / 1000, r.anim, r.status);
+    g.rotation.y += dy * (1 - Math.exp(-dt * 20));
+    const spd = g.position.distanceTo(before) / Math.max(dt, 1e-4);
+    if (r.kind === 'vehicle') {
+      // cars: plain rigid motion
+    } else if (r.kind === 'human') animateHuman(r.view, spd, dt, r.anim);
+    else animateDog(r.view, spd, dt, now / 1000, r.anim, r.status);
   }
 
   // Camera: orbit the dog. Follow keeps it behind and looks at a point ahead of the dog (dog sits low in frame);
@@ -458,21 +584,40 @@ function frame(now: number) {
   const dots: MapDot[] = [];
   for (const r of remotes.values()) {
     const g = r.view.group.position;
-    dots.push({ x: g.x, z: g.z, color: r.kind === 'npc' ? '#e8574a' : '#4aa3ff' });
+    const isTarget = !!mission.role && (mission.role === 'champion' ? r.champion : r.kind === 'human' && (mission.role === 'any' || mission.role === r.role));
+    if (r.kind === 'vehicle') {
+      dots.push({ x: g.x, z: g.z, color: '#f0a030' });
+      continue;
+    }
+    dots.push({ x: g.x, z: g.z, color: r.kind === 'npc' ? '#e8574a' : r.kind === 'human' ? '#f2f2f2' : '#4aa3ff', target: isTarget });
   }
-  drawMinimap(px, pz, heading, dots, markedPoles, now / 1000);
+  drawMinimap(px, pz, heading, dots, mission.points, now / 1000);
+  if (mission.endsAt) updateMissionTimer();
   hub.setShadows(settings.shadows);
   renderer.shadowMap.enabled = settings.shadows;
   if (myView) myView.label.visible = settings.nameTags;
   for (const r of remotes.values()) r.view.label.visible = settings.nameTags;
-  if (settings.showFps) {
-    fpsAcc += dt;
-    fpsN++;
-    if (fpsAcc > 0.5) {
-      fpsEl.textContent = `${Math.round(fpsN / fpsAcc)} FPS`;
-      fpsAcc = 0;
-      fpsN = 0;
+  const zone = zoneAt(px, pz);
+  if (zone !== currentZone) {
+    if (currentZone) banner(zone);
+    currentZone = zone;
+  }
+  fpsAcc += dt;
+  fpsN++;
+  if (fpsAcc > 0.5) {
+    const fps = fpsN / fpsAcc;
+    if (settings.showFps) fpsEl.textContent = `${Math.round(fps)} FPS`;
+    // Auto quality: after ~3 s below 35 FPS step graphics down one notch (never back up on its own).
+    slowTime = fps < 35 ? slowTime + fpsAcc : 0;
+    if (settings.autoQuality && slowTime > 3 && settings.quality !== 'low') {
+      settings.quality = settings.quality === 'high' ? 'medium' : 'low';
+      if (settings.quality === 'low') settings.shadows = false;
+      changed();
+      toast(`Low frame rate: graphics set to ${settings.quality}`, 'warn');
+      slowTime = -4;
     }
+    fpsAcc = 0;
+    fpsN = 0;
   }
   hub.update(dt, now / 1000, target);
 

@@ -217,6 +217,19 @@ describe('movement', () => {
     }
     expect(s.z).toBeGreaterThan(3);
   });
+  it('picket fences block walking but can be jumped; walls cannot', () => {
+    const run = (h: number, jump: boolean) => {
+      const fence = { minX: -5, maxX: 5, minZ: 2, maxZ: 2.2, height: h };
+      let st = initialMoveState(0, 0, mutt.stats);
+      for (let i = 0; i < 120; i++) {
+        st = stepMovement(st, input({ moveZ: 1, jump: jump && st.z > 0.9 && st.z < 1.6 }), { ...params, obstacles: [fence] });
+      }
+      return st.z;
+    };
+    expect(run(0.75, false)).toBeLessThan(2);
+    expect(run(0.75, true)).toBeGreaterThan(3);
+    expect(run(3, true)).toBeLessThan(2);
+  });
   it('stays inside bounds', () => {
     let s = initialMoveState(0, 0, mutt.stats);
     const bounds = { minX: -1, maxX: 1, minZ: -1, maxZ: 1 };

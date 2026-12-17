@@ -1,4 +1,5 @@
 import data from '../../../data/missions.json';
+import { GENERATED_MISSIONS } from './missionCatalog';
 
 /** DESIGN.md 7.1 */
 export type Objective =
@@ -35,7 +36,9 @@ export interface MissionDef {
 }
 
 export const MISSIONS: readonly MissionDef[] = data.missions as unknown as MissionDef[];
-const byId = new Map(MISSIONS.map((m) => [m.id, m]));
+/** The 30 designed launch missions plus the generated catalog (100+). */
+export const ALL_MISSIONS: readonly MissionDef[] = [...MISSIONS, ...GENERATED_MISSIONS];
+const byId = new Map(ALL_MISSIONS.map((m) => [m.id, m]));
 export function getMission(id: string): MissionDef {
   const m = byId.get(id);
   if (!m) throw new Error(`Unknown mission: ${id}`);

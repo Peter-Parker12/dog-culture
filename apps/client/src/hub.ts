@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {
   FOUNTAIN,
+  WORLD_LAYOUT,
   HUB_BOUNDS,
   HUB_LAYOUT,
   HUB_POLES,
@@ -49,6 +50,14 @@ export interface HubHandle {
   /** Call every frame. `focus` is where the shadow camera and sun should follow. */
   update(dt: number, time: number, focus: THREE.Vector3): void;
   setShadows(on: boolean): void;
+  /** Mission hydrants already marked: newly marked ones play a burst and lose their ring. */
+  setMarked(ids: Set<string>): void;
+  /** Show the yellow rings on mission hydrants (only while the hydrant mission is active). */
+  setPoleRings(on: boolean): void;
+  /** Tall coloured beacons at mission points (water bowls, checkpoints, items). */
+  setBeacons(points: { x: number; z: number; color: number }[]): void;
+  /** Food pieces that are currently eaten (hidden until they respawn). */
+  setFoodEaten(ids: Set<string>): void;
 }
 
 const SUN_OFFSET = new THREE.Vector3(60, 110, 45);
@@ -204,6 +213,8 @@ function buildBuilding(parent: THREE.Object3D, b: BuildingDef, rim: Inst[], unit
 }
 
 // ------------------------------------------------------------------ main
+import { buildOutskirts } from './world/outskirts';
+
 export function buildHub(scene: THREE.Scene): HubHandle {
   scene.fog = new THREE.Fog(FOG_COLOR, 140, 560);
 
@@ -364,7 +375,7 @@ export function buildHub(scene: THREE.Scene): HubHandle {
   const rim: Inst[] = [];
   const units: Inst[] = [];
   const tanks: Inst[] = [];
-  for (const b of HUB_LAYOUT.buildings) buildBuilding(world, b, rim, units, tanks);
+  for (const b of [...HUB_LAYOUT.buildings, ...WORLD_LAYOUT.buildings]) buildBuilding(world, b, rim, units, tanks);
   const unit = new THREE.BoxGeometry(1, 1, 1);
   instanced(world, unit, new THREE.MeshStandardMaterial({ color: 0xd9d6cf, roughness: 0.9 }), rim);
   instanced(world, unit, new THREE.MeshStandardMaterial({ color: 0x9aa0a5, roughness: 0.7, metalness: 0.3 }), units);
@@ -404,9 +415,145 @@ export function buildHub(scene: THREE.Scene): HubHandle {
     return ring;
   });
 
+  // Trash cans with food scraps around them.
+  {
+    const bodyGeo = new THREE.CylinderGeometry(0.3, 0.26, 0.85, 14);
+    bodyGeo.translate(0, 0.425, 0);
+    const lidGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.07, 14);
+    lidGeo.translate(0, 0.89, 0);
+    const canColors = [0x2f6b45, 0x4a5560, 0x3b5f86].map((c) => new THREE.Color(c));
+    instanced(world, bodyGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6, metalness: 0.2 }), L.trashCans.map((c) => ({ x: c.x, z: c.z, rot: c.rot, color: canColors[c.variant % 3] })));
+    instanced(world, lidGeo, new THREE.MeshStandardMaterial({ color: 0x8b949c, roughness: 0.4, metalness: 0.5 }), L.trashCans.map((c) => ({ x: c.x, z: c.z, rot: c.rot })), false);
+  }
+  const foodKinds: { geo: THREE.BufferGeometry; color: number }[] = [
+    { geo: new THREE.CylinderGeometry(0.15, 0.15, 0.11, 12), color: 0xd18a35 }, // burger
+    { geo: new THREE.BoxGeometry(0.34, 0.08, 0.09), color: 0xf6efdc }, // bone
+    { geo: new THREE.CylinderGeometry(0.19, 0.19, 0.035, 3), color: 0xf0b73a }, // pizza slice
+    { geo: new THREE.BoxGeometry(0.32, 0.06, 0.13), color: 0x6fb0d4 }, // fish
+  ];
+  const foodSlots = new Map<string, { mesh: THREE.InstancedMesh; index: number; x: number; z: number; rot: number }>();
+  const foodMeshes: THREE.InstancedMesh[] = [];
+  foodKinds.forEach((fk, kind) => {
+    const items = L.food.filter((f) => f.kind === kind);
+    if (!items.length) return;
+    const mat = new THREE.MeshStandardMaterial({ color: fk.color, emissive: fk.color, emissiveIntensity: 0.35, roughness: 0.7 });
+    const mesh = new THREE.InstancedMesh(fk.geo, mat, items.length);
+    mesh.castShadow = false;
+    items.forEach((f, i) => {
+      foodSlots.set(f.id, { mesh, index: i, x: f.x, z: f.z, rot: (f.x * 7.3 + f.z * 3.1) % 6.28 });
+    });
+    foodMeshes.push(mesh);
+    world.add(mesh);
+  });
+  const foodObj = new THREE.Object3D();
+  const placeFood = (eaten: Set<string>) => {
+    for (const [id, s] of foodSlots) {
+      foodObj.position.set(s.x, 0.08, s.z);
+      foodObj.rotation.set(0, s.rot, 0);
+      foodObj.scale.setScalar(eaten.has(id) ? 0.0001 : 1);
+      foodObj.updateMatrix();
+      s.mesh.setMatrixAt(s.index, foodObj.matrix);
+    }
+    for (const m of foodMeshes) m.instanceMatrix.needsUpdate = true;
+  };
+  placeFood(new Set());
+
+  // Mark effects: green shockwave ring, rising sparkle droplets, a puddle that dries. The yellow ring fades away.
+  interface Fx {
+    born: number;
+    ring: THREE.Mesh;
+    puddle: THREE.Mesh;
+    drops: { m: THREE.Mesh; vx: number; vy: number; vz: number }[];
+  }
+  const fxList: Fx[] = [];
+  const dropGeo = new THREE.SphereGeometry(0.07, 6, 5);
+  const poleRingFade = new Map<number, number>(); // pole index -> fade progress 0..1 (absent = full)
+  let markedPrev = new Set<string>();
+  let poleRingsOn = true;
+  const beaconGroup = new THREE.Group();
+  world.add(beaconGroup);
+  const beaconPulse: THREE.Mesh[] = [];
+  let hubTime = 0;
+  function spawnFx(x: number, z: number) {
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.9, 1.1, 40),
+      new THREE.MeshBasicMaterial({ color: 0x4cff8a, transparent: true, opacity: 0.95, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -10, polygonOffsetUnits: -10 }),
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(x, 0.08, z);
+    const puddle = new THREE.Mesh(
+      new THREE.CircleGeometry(0.55, 20),
+      new THREE.MeshBasicMaterial({ color: 0xe8c63a, transparent: true, opacity: 0.7, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -9, polygonOffsetUnits: -9 }),
+    );
+    puddle.rotation.x = -Math.PI / 2;
+    puddle.position.set(x + 0.35, 0.075, z + 0.2);
+    puddle.scale.setScalar(0.1);
+    world.add(ring, puddle);
+    const drops = [];
+    for (let i = 0; i < 16; i++) {
+      const m = new THREE.Mesh(dropGeo, new THREE.MeshBasicMaterial({ color: i % 3 === 0 ? 0xffffff : 0x7dff9e, transparent: true }));
+      m.position.set(x, 0.9, z);
+      world.add(m);
+      const a = Math.random() * Math.PI * 2;
+      const sp = 0.8 + Math.random() * 1.6;
+      drops.push({ m, vx: Math.cos(a) * sp, vy: 2.5 + Math.random() * 2.5, vz: Math.sin(a) * sp });
+    }
+    fxList.push({ born: hubTime, ring, puddle, drops });
+  }
+  function updateFx(dt: number) {
+    for (let i = fxList.length - 1; i >= 0; i--) {
+      const f = fxList[i];
+      const t = hubTime - f.born;
+      const dispose = t > 2.6;
+      // shockwave 0..0.8s
+      const rk = Math.min(1, t / 0.8);
+      f.ring.scale.setScalar(1 + rk * 3.2);
+      (f.ring.material as THREE.MeshBasicMaterial).opacity = 0.95 * (1 - rk);
+      // puddle grows then dries (1.0..2.6s)
+      f.puddle.scale.setScalar(Math.min(1, t / 0.5) * (t > 1 ? Math.max(0, 1 - (t - 1) / 1.6) * 0.6 + 0.4 * Math.max(0, 1 - (t - 1) / 1.6) : 1));
+      (f.puddle.material as THREE.MeshBasicMaterial).opacity = 0.7 * (t < 1 ? 1 : Math.max(0, 1 - (t - 1) / 1.6));
+      for (const d of f.drops) {
+        d.vy -= 9 * dt;
+        d.m.position.x += d.vx * dt;
+        d.m.position.y = Math.max(0.05, d.m.position.y + d.vy * dt);
+        d.m.position.z += d.vz * dt;
+        (d.m.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - t / 1.2);
+        d.m.visible = t < 1.2;
+      }
+      if (dispose) {
+        world.remove(f.ring, f.puddle);
+        f.ring.geometry.dispose();
+        f.puddle.geometry.dispose();
+        (f.ring.material as THREE.Material).dispose();
+        (f.puddle.material as THREE.Material).dispose();
+        for (const d of f.drops) {
+          world.remove(d.m);
+          (d.m.material as THREE.Material).dispose();
+        }
+        fxList.splice(i, 1);
+      }
+    }
+    // yellow rings of marked hydrants shrink away; reset when the mission restarts
+    HUB_POLES.forEach((p, i) => {
+      const ring = rings[i];
+      const mat = ring.material as THREE.MeshBasicMaterial;
+      if (markedPrev.has(p.id)) {
+        const k = Math.min(1, (poleRingFade.get(i) ?? 0) + dt / 0.5);
+        poleRingFade.set(i, k);
+        ring.visible = poleRingsOn && k < 1;
+        mat.opacity = 0.85 * (1 - k);
+        ring.scale.setScalar((1 + Math.sin(hubTime * 3) * 0.1) * (1 + k * 0.8));
+      } else {
+        poleRingFade.delete(i);
+        ring.visible = poleRingsOn;
+        mat.opacity = 0.85;
+      }
+    });
+  }
+
   // fences
   const fenceMats = new Map<number, THREE.MeshStandardMaterial>();
-  for (const f of L.fences) {
+  for (const f of [...L.fences, ...WORLD_LAYOUT.fences]) {
     const len = Math.hypot(f.x1 - f.x0, f.z1 - f.z0);
     if (len < 0.3) continue;
     const tall = f.h > 1;
@@ -424,33 +571,8 @@ export function buildHub(scene: THREE.Scene): HubHandle {
     world.add(mesh);
   }
 
-  // perimeter wall + distant skyline so the hub edge reads as a city, not a void
-  const wallLen = span + 8;
-  const wallMat = facadeMaterial('brick', 5, wallLen, 2);
-  const wallBoxes: [number, number, number, number][] = [
-    [0, HUB_BOUNDS.minZ - 1.5, wallLen, 2],
-    [0, HUB_BOUNDS.maxZ + 1.5, wallLen, 2],
-    [HUB_BOUNDS.minX - 1.5, 0, 2, wallLen],
-    [HUB_BOUNDS.maxX + 1.5, 0, 2, wallLen],
-  ];
-  for (const [x, z, w, d] of wallBoxes) {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, 5, d), wallMat);
-    m.position.set(x, 2.5, z);
-    m.castShadow = true;
-    world.add(m);
-  }
-  const skyline: Inst[] = [];
-  const skyColors: THREE.Color[] = [];
-  for (let i = 0; i < 90; i++) {
-    const ang = (i / 90) * Math.PI * 2 + rnd() * 0.05;
-    const r = 215 + rnd() * 230;
-    const w = 16 + rnd() * 30;
-    const h = 25 + rnd() * rnd() * 110;
-    skyline.push({ x: Math.cos(ang) * r, y: h / 2, z: Math.sin(ang) * r, rot: -ang, s: [w, h, w * (0.7 + rnd() * 0.6)] });
-    skyColors.push(new THREE.Color().setHSL(0.58, 0.12 + rnd() * 0.1, 0.45 + rnd() * 0.15));
-  }
-  skyline.forEach((s, i) => (s.color = skyColors[i]));
-  instanced(scene, new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({ color: 0xffffff }), skyline, false);
+  // ---- everything outside the city: suburbs, forest, farmland, rivers, mountains
+  const outskirts = buildOutskirts({ world, scene, flat, flatMat, repeated });
 
   // ---- per-frame
   const jet = fountain.getObjectByName('fountain-jet') as THREE.Mesh;
@@ -458,6 +580,40 @@ export function buildHub(scene: THREE.Scene): HubHandle {
   return {
     setShadows(on) {
       sun.castShadow = on;
+    },
+    setFoodEaten(ids) {
+      placeFood(ids);
+    },
+    setPoleRings(on) {
+      poleRingsOn = on;
+    },
+    setBeacons(points) {
+      for (const c of [...beaconGroup.children]) {
+        beaconGroup.remove(c);
+        (c as THREE.Mesh).geometry.dispose();
+        ((c as THREE.Mesh).material as THREE.Material).dispose();
+      }
+      beaconPulse.length = 0;
+      for (const p of points) {
+        const col = new THREE.Color(p.color);
+        const pillar = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.5, 0.5, 16, 14, 1, true),
+          new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide }),
+        );
+        pillar.position.set(p.x, 8, p.z);
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(1.1, 1.5, 32),
+          new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.9, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -9, polygonOffsetUnits: -9 }),
+        );
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.set(p.x, 0.09, p.z);
+        beaconGroup.add(pillar, ring);
+        beaconPulse.push(ring);
+      }
+    },
+    setMarked(ids) {
+      for (const p of HUB_POLES) if (ids.has(p.id) && !markedPrev.has(p.id)) spawnFx(p.x, p.z);
+      markedPrev = new Set(ids);
     },
     update(dt, time, focus) {
       sun.position.set(focus.x + SUN_OFFSET.x, SUN_OFFSET.y, focus.z + SUN_OFFSET.z);
@@ -468,7 +624,13 @@ export function buildHub(scene: THREE.Scene): HubHandle {
         if (c.position.x > 700) c.position.x = -700;
       }
       const pulse = 1 + Math.sin(time * 3) * 0.1;
+      hubTime = time;
+      outskirts.update(dt, time);
+      updateFx(dt);
+      for (const m of foodMeshes) (m.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.3 + 0.25 * Math.sin(time * 3);
+      for (const b of beaconPulse) b.scale.setScalar(1 + Math.sin(time * 4) * 0.12);
       for (const r of rings) {
+        if (markedPrev.has(HUB_POLES[rings.indexOf(r)].id)) continue;
         r.scale.setScalar(pulse);
         (r.material as THREE.MeshBasicMaterial).opacity = 0.6 + Math.sin(time * 3) * 0.25;
       }

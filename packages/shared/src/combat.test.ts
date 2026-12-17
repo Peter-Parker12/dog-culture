@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MISSIONS, combatXpFor, getMission, inBiteArc, isInSafeZone, xpAfterDefeat } from './index';
+import { humanZoneOf, ALL_MISSIONS, GENERATED_MISSIONS, MAX_HUMANS_PER_AREA, MAX_VEHICLES_PER_AREA, VEHICLE_SPECS, BREEDS, HUB_POLES as POLES_, MISSIONS, MISSION_SPECS, HUMAN_ROUTES, HUMAN_SPECS, RACE_CHECKPOINTS, WATER_BOWLS, MUD_PATCHES, STICK_SPOT, NOTE_SPOT, FAR_DISTRICT, combatXpFor, getMission, inBiteArc, isInSafeZone, xpAfterDefeat } from './index';
 
 describe('bite arc', () => {
   const a = { x: 0, y: 0, z: 0, yaw: 0 }; // faces +z
@@ -53,7 +53,10 @@ describe('missions data', () => {
   });
   it('every mission has objectives and at least mark_territory is implemented', () => {
     for (const m of MISSIONS) expect(m.objectives.length).toBeGreaterThan(0);
-    expect(MISSIONS.filter((m) => m.implemented).map((m) => m.id)).toEqual(['mark_territory']);
+    // Every playable mission needs a runtime spec, and every spec belongs to a playable mission.
+    const playable = ALL_MISSIONS.filter((m) => m.implemented).map((m) => m.id).sort();
+    expect(playable).toEqual(Object.keys(MISSION_SPECS).sort());
+    expect(playable).toContain('mark_territory');
   });
 });
 
@@ -98,5 +101,137 @@ describe('hub layout', () => {
         expect(overlap).toBe(false);
       }
     }
+  });
+});
+
+describe('human NPCs and mission locations', () => {
+  const clear = (p: { x: number; z: number }, m = 0.4) =>
+    !HUB_OBSTACLES.some((o) => p.x > o.minX - m && p.x < o.maxX + m && p.z > o.minZ - m && p.z < o.maxZ + m);
+  it('mission points are reachable (not inside obstacles) and inside the hub', () => {
+    for (const p of [...RACE_CHECKPOINTS, ...WATER_BOWLS, ...MUD_PATCHES, STICK_SPOT, NOTE_SPOT, FAR_DISTRICT]) {
+      expect(clear(p), p.id).toBe(true);
+      expect(Math.abs(p.x)).toBeLessThan(HUB_BOUNDS.maxX - 2);
+      expect(Math.abs(p.z)).toBeLessThan(HUB_BOUNDS.maxZ - 2);
+    }
+  });
+  it('human routes stay inside the hub and specs reference real routes', () => {
+    expect(HUMAN_ROUTES.length).toBeGreaterThan(8);
+    for (const r of HUMAN_ROUTES) for (const p of r) expect(Math.abs(p.x) < 445 && Math.abs(p.z) < 445).toBe(true);
+    for (const h of HUMAN_SPECS) expect(HUMAN_ROUTES[h.route % HUMAN_ROUTES.length]).toBeDefined();
+    const roles = new Set(HUMAN_SPECS.map((h) => h.role));
+    for (const r of ['mailman', 'thief', 'tourist', 'vendor', 'owner', 'neighbor']) expect(roles.has(r as any)).toBe(true);
+  });
+});
+
+describe('mission catalog and population caps', () => {
+  it('has 100+ generated missions, all different', () => {
+    expect(GENERATED_MISSIONS.length).toBeGreaterThanOrEqual(100);
+    expect(ALL_MISSIONS.length).toBeGreaterThanOrEqual(130);
+    expect(new Set(ALL_MISSIONS.map((m) => m.id)).size).toBe(ALL_MISSIONS.length);
+    expect(new Set(GENERATED_MISSIONS.map((m) => m.name)).size).toBe(GENERATED_MISSIONS.length);
+    // Same text + same target would mean two identical missions.
+    expect(new Set(GENERATED_MISSIONS.map((m) => m.description)).size).toBe(GENERATED_MISSIONS.length);
+    for (const m of GENERATED_MISSIONS) expect(m.xp).toBeGreaterThan(0);
+  });
+  it('every generated mission is playable: points reachable, filters valid', () => {
+    const clearOf = (p: { x: number; z: number }) => !WORLD_OBSTACLES.some((o) => p.x > o.minX - 0.3 && p.x < o.maxX + 0.3 && p.z > o.minZ - 0.3 && p.z < o.maxZ + 0.3);
+    for (const m of GENERATED_MISSIONS) {
+      const s: any = MISSION_SPECS[m.id];
+      expect(s, m.id).toBeDefined();
+      const pts: any[] = [...(s.points ?? []), ...(s.item ? [s.item] : []), ...(s.deliver?.point ? [s.deliver.point] : [])];
+      for (const p of pts) {
+        expect(clearOf(p), `${m.id} ${p.id}`).toBe(true);
+        expect(Math.abs(p.x) < 448 && Math.abs(p.z) < 448, `${m.id} bounds`).toBe(true);
+      }
+      if (s.kind === 'pee') for (const id of s.poles ?? []) expect(POLES_.some((p) => p.id === id)).toBe(true);
+      if (s.kind === 'defeat' && s.filter.breedId) expect(BREEDS.some((b) => b.id === s.filter.breedId)).toBe(true);
+      if (s.kind === 'pee') expect(s.target).toBeLessThanOrEqual(POLES_.length);
+    }
+  });
+  it('respects the population caps', () => {
+    const perZone = new Map<string, number>();
+    for (const h of HUMAN_SPECS) perZone.set(humanZoneOf(h), (perZone.get(humanZoneOf(h)) ?? 0) + 1);
+    for (const [z, n] of perZone) expect(n, z).toBeLessThanOrEqual(MAX_HUMANS_PER_AREA);
+    expect([...perZone.keys()].sort()).toEqual(['city', 'country', 'forest', 'suburbs']);
+    expect(perZone.get('forest')!).toBeGreaterThanOrEqual(15);
+    expect(HUMAN_SPECS.length).toBeGreaterThanOrEqual(90);
+    expect(VEHICLE_SPECS.length).toBeLessThanOrEqual(MAX_VEHICLES_PER_AREA);
+    expect(VEHICLE_SPECS.length).toBeGreaterThanOrEqual(20);
+  });
+});
+
+describe('trash cans and food', () => {
+  it('has trash cans with reachable food around them', () => {
+    expect(HUB_LAYOUT.trashCans.length).toBeGreaterThanOrEqual(25);
+    expect(HUB_LAYOUT.food.length).toBeGreaterThanOrEqual(HUB_LAYOUT.trashCans.length * 2);
+    expect(new Set(HUB_LAYOUT.food.map((f) => f.id)).size).toBe(HUB_LAYOUT.food.length);
+    for (const f of HUB_LAYOUT.food) {
+      const inside = HUB_OBSTACLES.some((o) => f.x > o.minX && f.x < o.maxX && f.z > o.minZ && f.z < o.maxZ);
+      expect(inside, f.id).toBe(false);
+    }
+  });
+});
+
+import { WORLD_BOUNDS, WORLD_GRID, WORLD_LAYOUT, WORLD_OBSTACLES, MAX_HUMANS_PER_AREA as _cap } from './index';
+
+describe('the wider world (forest, suburbs, countryside, rivers)', () => {
+  void _cap;
+  const CELL = 2;
+  const cols = Math.ceil((WORLD_BOUNDS.maxX - WORLD_BOUNDS.minX) / CELL);
+  const blockedAt = (x: number, z: number) => {
+    const g = WORLD_GRID;
+    const cx = Math.floor((x - g.minX) / g.cell);
+    const cz = Math.floor((z - g.minZ) / g.cell);
+    if (cx < 0 || cz < 0 || cx >= g.cols || cz >= g.rows) return true;
+    for (const i of g.cells[cz * g.cols + cx]) {
+      const o = WORLD_OBSTACLES[i];
+      if (o.height > 1.18 && x > o.minX - 0.4 && x < o.maxX + 0.4 && z > o.minZ - 0.4 && z < o.maxZ + 0.4) return true;
+    }
+    return false;
+  };
+  const reach = (() => {
+    const seen = new Uint8Array(cols * cols);
+    const idx = (x: number, z: number) => Math.floor((z - WORLD_BOUNDS.minZ) / CELL) * cols + Math.floor((x - WORLD_BOUNDS.minX) / CELL);
+    const q: number[] = [idx(0, 0)];
+    seen[q[0]] = 1;
+    for (let h = 0; h < q.length; h++) {
+      const c = q[h];
+      const cx = c % cols;
+      const cz = Math.floor(c / cols);
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = cx + dx;
+        const nz = cz + dz;
+        if (nx < 0 || nz < 0 || nx >= cols || nz >= cols) continue;
+        const n = nz * cols + nx;
+        if (seen[n]) continue;
+        if (blockedAt(WORLD_BOUNDS.minX + (nx + 0.5) * CELL, WORLD_BOUNDS.minZ + (nz + 0.5) * CELL)) continue;
+        seen[n] = 1;
+        q.push(n);
+      }
+    }
+    return (x: number, z: number) => !!seen[idx(x, z)];
+  })();
+  it('every named landmark is on open ground and reachable on foot from the spawn', () => {
+    expect(WORLD_LAYOUT.landmarks.length).toBeGreaterThanOrEqual(12);
+    for (const l of WORLD_LAYOUT.landmarks) {
+      expect(blockedAt(l.x, l.z), `${l.id} blocked`).toBe(false);
+      expect(reach(l.x, l.z), `${l.id} unreachable`).toBe(true);
+    }
+  });
+  it('rivers are crossable only at bridges and fords', () => {
+    // Walk along the creek: reachable cells on both banks only near bridges.
+    expect(reach(176, 0)).toBe(true); // on the bridge
+    expect(reach(176, 30)).toBe(false); // in the water
+    expect(reach(300, 0)).toBe(true); // forest trail, far side
+    expect(reach(0, 341)).toBe(true); // Whisker bridge
+    expect(reach(0, 420)).toBe(true); // farmland beyond it
+    expect(reach(-122, -236)).toBe(true); // brook ford
+  });
+  it('is big and populated', () => {
+    expect(WORLD_LAYOUT.trees.length).toBeGreaterThan(1000);
+    expect(WORLD_LAYOUT.buildings.length).toBeGreaterThan(60);
+    expect(WORLD_LAYOUT.fields.length).toBeGreaterThan(20);
+    expect(WORLD_LAYOUT.water.length).toBeGreaterThanOrEqual(7);
+    expect(WORLD_LAYOUT.bridges.length).toBeGreaterThanOrEqual(10);
   });
 });

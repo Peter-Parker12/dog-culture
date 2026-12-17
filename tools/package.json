@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "smoke": "tsx bots/smoke.ts",
+    "missions": "tsx bots/missions.ts",
     "npc": "tsx bots/npc.ts",
     "typecheck": "tsc -p tsconfig.json"
   },

@@ -1,9 +1,9 @@
-import { HUB_LAYOUT, HUB_POLES, HUB_HALF, ROADS_X, ROADS_Z, PARK_CENTER, FOUNTAIN, HUB_SAFE_ZONES } from '@dog/shared';
+import { HUB_LAYOUT, HUB_HALF, WORLD_HALF, WORLD_LAYOUT, FOREST_RECT, SUBURB_RECT, ROADS_X, ROADS_Z, PARK_CENTER, FOUNTAIN, HUB_SAFE_ZONES } from '@dog/shared';
 import { settings } from './settings';
 
 const SIZE = 180; // css px
 const VIEW_M = 110; // meters across the minimap window
-const BASE_PPM = 3; // pixels per meter of the pre-rendered city
+const BASE_PPM = 2; // pixels per meter of the pre-rendered city
 const el = document.createElement('canvas');
 el.id = 'minimap';
 el.width = el.height = Math.round(SIZE * Math.min(devicePixelRatio, 2));
@@ -12,13 +12,46 @@ const ctx = el.getContext('2d')!;
 
 // City base layer, drawn once.
 const base = document.createElement('canvas');
-base.width = base.height = HUB_HALF * 2 * BASE_PPM;
+base.width = base.height = WORLD_HALF * 2 * BASE_PPM;
 {
   const b = base.getContext('2d')!;
   b.scale(BASE_PPM, BASE_PPM);
-  b.translate(HUB_HALF, HUB_HALF);
+  b.translate(WORLD_HALF, WORLD_HALF);
   b.fillStyle = '#6f9a58';
-  b.fillRect(-HUB_HALF, -HUB_HALF, HUB_HALF * 2, HUB_HALF * 2);
+  b.fillRect(-WORLD_HALF, -WORLD_HALF, WORLD_HALF * 2, WORLD_HALF * 2);
+  const rect = (r: { minX: number; maxX: number; minZ: number; maxZ: number }) => b.fillRect(r.minX, r.minZ, r.maxX - r.minX, r.maxZ - r.minZ);
+  b.fillStyle = '#3f6a3a';
+  rect(FOREST_RECT);
+  b.fillStyle = '#7fae62';
+  rect(SUBURB_RECT);
+  const crops = ['#d6b84f', '#6fa83a', '#7a5c3c', '#8bbf5b'];
+  for (const f of WORLD_LAYOUT.fields) {
+    b.fillStyle = crops[f.crop];
+    rect(f.rect);
+  }
+  for (const r of WORLD_LAYOUT.roads) {
+    b.fillStyle = r.kind === 'dirt' ? '#b39468' : '#4a4f55';
+    rect(r.rect);
+  }
+  b.fillStyle = '#7b6d62';
+  for (const h of WORLD_LAYOUT.buildings) rect(h);
+  b.fillStyle = '#2d5a34';
+  for (const t of WORLD_LAYOUT.trees) {
+    b.beginPath();
+    b.arc(t.x, t.z, 2.2 * t.s, 0, Math.PI * 2);
+    b.fill();
+  }
+  b.fillStyle = '#3d8fc4';
+  for (const w of WORLD_LAYOUT.water) {
+    for (const r of w.rects) rect(r);
+    if (w.circle) {
+      b.beginPath();
+      b.arc(w.circle.x, w.circle.z, w.circle.r, 0, Math.PI * 2);
+      b.fill();
+    }
+  }
+  b.fillStyle = '#8b6a43';
+  for (const br of WORLD_LAYOUT.bridges) rect(br.rect);
   for (const bl of HUB_LAYOUT.blocks) {
     b.fillStyle = bl.kind === 'park' || bl.kind === 'dogpark' ? '#5f9c4f' : '#b9b3a4';
     b.fillRect(bl.rect.minX, bl.rect.minZ, bl.rect.maxX - bl.rect.minX, bl.rect.maxZ - bl.rect.minZ);
@@ -39,6 +72,8 @@ base.width = base.height = HUB_HALF * 2 * BASE_PPM;
     b.arc(t.x, t.z, 1.6, 0, Math.PI * 2);
     b.fill();
   }
+  b.fillStyle = '#2f6b45';
+  for (const c of HUB_LAYOUT.trashCans) b.fillRect(c.x - 1.1, c.z - 1.1, 2.2, 2.2);
   b.fillStyle = '#6ab0e0';
   b.beginPath();
   b.arc(FOUNTAIN.x, FOUNTAIN.z, FOUNTAIN.r, 0, Math.PI * 2);
@@ -57,10 +92,18 @@ export interface MapDot {
   x: number;
   z: number;
   color: string;
+  /** Mission target: draw a pulsing ring. */
+  target?: boolean;
+}
+
+export interface MapPoint {
+  x: number;
+  z: number;
+  done: boolean;
 }
 
 /** Draws the minimap. `heading` is the dog's facing yaw (0 faces +z). */
-export function drawMinimap(px: number, pz: number, heading: number, dots: MapDot[], marked: Set<string>, time: number) {
+export function drawMinimap(px: number, pz: number, heading: number, dots: MapDot[], points: MapPoint[], time: number) {
   el.style.display = settings.minimap ? 'block' : 'none';
   if (!settings.minimap) return;
   const w = el.width;
@@ -74,13 +117,12 @@ export function drawMinimap(px: number, pz: number, heading: number, dots: MapDo
   ctx.scale(ppm, ppm);
   ctx.translate(-px, -pz);
   ctx.imageSmoothingEnabled = true;
-  ctx.drawImage(base, -HUB_HALF, -HUB_HALF, HUB_HALF * 2, HUB_HALF * 2);
+  ctx.drawImage(base, -WORLD_HALF, -WORLD_HALF, WORLD_HALF * 2, WORLD_HALF * 2);
   const pulse = 0.5 + 0.5 * Math.sin(time * 5);
-  for (const p of HUB_POLES) {
-    if (marked.has(p.id)) {
-      dot(p.x, p.z, 1.3, '#8a8f95', true); // done
+  for (const p of points) {
+    if (p.done) {
+      dot(p.x, p.z, 1.3, '#8a8f95', true);
     } else {
-      // Mission objective: pulsing ring around a bright marker.
       ctx.strokeStyle = '#ffd24a';
       ctx.lineWidth = 0.6;
       ctx.beginPath();
@@ -89,7 +131,16 @@ export function drawMinimap(px: number, pz: number, heading: number, dots: MapDo
       dot(p.x, p.z, 2, '#ff3b30', true);
     }
   }
-  for (const d of dots) dot(d.x, d.z, 1.7, d.color, false);
+  for (const d of dots) {
+    if (d.target) {
+      ctx.strokeStyle = '#ffd24a';
+      ctx.lineWidth = 0.6;
+      ctx.beginPath();
+      ctx.arc(d.x, d.z, 2.4 + pulse * 1.6, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    dot(d.x, d.z, d.target ? 2 : 1.7, d.color, !!d.target);
+  }
   ctx.restore();
 
   // Player arrow, always at the center.
@@ -112,8 +163,8 @@ export function drawMinimap(px: number, pz: number, heading: number, dots: MapDo
 
   // Off-map objective: arrow on the rim pointing at the nearest unmarked mission hydrant.
   let near: { x: number; z: number; d: number } | null = null;
-  for (const p of HUB_POLES) {
-    if (marked.has(p.id)) continue;
+  for (const p of points) {
+    if (p.done) continue;
     const d = Math.hypot(p.x - px, p.z - pz);
     if (!near || d < near.d) near = { x: p.x, z: p.z, d };
   }

@@ -1,5 +1,5 @@
 import { Client } from 'colyseus.js';
-import { INPUT_DT, PROTOCOL_VERSION, getBreed } from '@dog/shared';
+import { WORLD_OBSTACLES, INPUT_DT, PROTOCOL_VERSION, getBreed } from '@dog/shared';
 
 /** Run against: DOG_SHIELD_SECONDS=0 pnpm dev:server (default 14 NPC dogs + champion). */
 const url = process.env.SERVER_URL ?? 'ws://localhost:2567';
@@ -36,9 +36,19 @@ const moved = npcs().filter((n) => snap.has(n.id) && Math.hypot(n.x - snap.get(n
 check('NPC dogs wander', moved >= 2, `${moved} moved in 3 s`);
 
 // Fight the weakest same-size NPC (small breeds, not the champion).
+// Bots walk in straight lines, so only pick prey with no wall/building (taller than a jump) in between.
+const clearLine = (n: { x: number; z: number }) => {
+  const m = me();
+  for (let t = 0; t <= 1; t += 0.01) {
+    const x = m.x + (n.x - m.x) * t;
+    const z = m.z + (n.z - m.z) * t;
+    if (WORLD_OBSTACLES.some((o) => o.height > 1.2 && x > o.minX - 0.5 && x < o.maxX + 0.5 && z > o.minZ - 0.5 && z < o.maxZ + 0.5)) return false;
+  }
+  return true;
+};
 const prey = npcs()
-  .filter((n) => !n.champion && getBreed(n.breedId).sizeClass === 'small' && n.temperament !== 'aggressive')
-  .sort((a, b) => a.maxHp - b.maxHp)[0];
+  .filter((n) => !n.champion && getBreed(n.breedId).sizeClass === 'small' && n.temperament !== 'aggressive' && Math.hypot(n.x - me().x, n.z - me().z) < 120 && clearLine(n))
+  .sort((a, b) => Math.hypot(a.x - me().x, a.z - me().z) - Math.hypot(b.x - me().x, b.z - me().z))[0];
 check('found a small NPC to fight', !!prey, prey ? `${prey.name} (${prey.temperament}, ${prey.maxHp} hp)` : '');
 if (prey) {
   const id = prey.id;
@@ -55,7 +65,7 @@ if (prey) {
     const dx = t.x - m.x;
     const dz = t.z - m.z;
     const near = Math.hypot(dx, dz) < 0.9;
-    room.send('input', { seq: ++seq, dt: INPUT_DT, moveX: 0, moveZ: near ? 0.001 : 1, yaw: Math.atan2(dx, dz), sprint: !near, jump: false });
+    room.send('input', { seq: ++seq, dt: INPUT_DT, moveX: 0, moveZ: near ? 0.001 : 1, yaw: Math.atan2(dx, dz), sprint: !near, jump: !near && seq % 25 < 3 });
     if (near) room.send('action', { type: 'bite' });
     await sleep(33);
   }

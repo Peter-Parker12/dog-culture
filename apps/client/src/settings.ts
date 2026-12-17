@@ -9,12 +9,12 @@ export interface Settings {
   /** Camera pitch in radians above the dog (mouse Y also adjusts this). */
   camHeight: number;
   fov: number;
-  sensitivity: number;
-  invertY: boolean;
   /** Keyboard steering speed, rad/s. */
   turnRate: number;
   shadows: boolean;
   quality: Quality;
+  /** Lower quality automatically when the frame rate is poor. */
+  autoQuality: boolean;
   nameTags: boolean;
   showFps: boolean;
   showHelp: boolean;
@@ -29,11 +29,10 @@ export const DEFAULTS: Settings = {
   camDistance: 3.2,
   camHeight: 0.22,
   fov: 68,
-  sensitivity: 1,
-  invertY: false,
   turnRate: 2.6,
   shadows: true,
   quality: 'high',
+  autoQuality: true,
   nameTags: true,
   showFps: false,
   showHelp: true,
@@ -55,9 +54,8 @@ function load(): Settings {
   if (!s.dogName) s.dogName = localStorage.getItem('dogName') ?? '';
   // Clamp anything that could have been hand-edited.
   s.camDistance = Math.min(7, Math.max(1.5, Number(s.camDistance) || DEFAULTS.camDistance));
-  s.camHeight = Math.min(1.05, Math.max(-0.2, Number(s.camHeight) || DEFAULTS.camHeight));
+  s.camHeight = Math.min(1.0, Math.max(0.05, Number(s.camHeight) || DEFAULTS.camHeight));
   s.fov = Math.min(95, Math.max(50, Number(s.fov) || DEFAULTS.fov));
-  s.sensitivity = Math.min(3, Math.max(0.2, Number(s.sensitivity) || 1));
   s.turnRate = Math.min(4.5, Math.max(1.2, Number(s.turnRate) || DEFAULTS.turnRate));
   if (s.cameraMode !== 'follow' && s.cameraMode !== 'front') s.cameraMode = 'follow';
   if (!['low', 'medium', 'high'].includes(s.quality)) s.quality = 'high';

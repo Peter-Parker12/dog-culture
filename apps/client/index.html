@@ -28,6 +28,25 @@
       .dmg { position: fixed; font-weight: 800; font-size: 20px; color: #fff; text-shadow: 0 2px 0 rgba(0,0,0,.7); pointer-events: none; transform: translate(-50%, -50%); }
       .dmg.me { color: #ff6b6b; }
       #minimap { position: fixed; right: 16px; top: 70px; width: 180px; height: 180px; border-radius: 50%; border: 3px solid rgba(255,255,255,.85); box-shadow: 0 4px 14px rgba(0,0,0,.4); background: #6f9a58; pointer-events: none; }
+      #board { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(15,25,35,.55); z-index: 19; }
+      #board.open { display: flex; }
+      #board .panel { width: min(640px, 94vw); max-height: 88vh; overflow: auto; background: #f7f5ef; border-radius: 14px; padding: 18px 22px; box-shadow: 0 20px 60px rgba(0,0,0,.45); color: #1b2733; }
+      #board h2 { margin: 0 0 4px; } #board .sub { margin: 0 0 12px; color: #5a6672; font-size: 13px; }
+      #board .m { background: #fff; border: 1px solid rgba(0,0,0,.12); border-radius: 10px; padding: 8px 12px; margin-bottom: 8px; display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; }
+      #board .m.active { border-color: #2f7fd6; box-shadow: 0 0 0 2px rgba(47,127,214,.25); }
+      #board .m .top { display: flex; gap: 8px; align-items: center; } #board .m .xp { margin-left: auto; font-weight: 700; color: #7a5a00; font-size: 13px; }
+      #board .m .d { color: #fff; font-size: 11px; padding: 1px 7px; border-radius: 99px; text-transform: capitalize; }
+      #board .m .desc { grid-column: 1; font-size: 12.5px; color: #4a5560; } #board .m button { grid-row: 1 / span 2; grid-column: 2; }
+      #board button { font: 600 13px system-ui, sans-serif; padding: 6px 12px; border-radius: 8px; border: 1px solid rgba(0,0,0,.25); background: #fff; cursor: pointer; }
+      #board button.primary { background: #2f7fd6; color: #fff; border-color: #2f7fd6; }
+      #board .filters { position: sticky; top: -18px; background: #f7f5ef; padding: 4px 0 8px; z-index: 1; }
+      #board input[type=search] { width: 100%; padding: 6px 10px; font: inherit; border-radius: 8px; border: 1px solid rgba(0,0,0,.25); box-sizing: border-box; }
+      #board .tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+      #board .tab { padding: 3px 9px !important; font-size: 12px !important; border-radius: 99px !important; }
+      #board .tab.on { background: #2f7fd6; color: #fff; border-color: #2f7fd6; }
+      #board .m.done { opacity: .6; } #board .cat { font-size: 11px; color: #5a6672; border: 1px solid rgba(0,0,0,.2); padding: 0 6px; border-radius: 99px; }
+      #board h2 small { font-size: 12px; font-weight: 400; color: #5a6672; }
+      #board .actions { display: flex; justify-content: space-between; margin-top: 12px; }
       #gear { position: fixed; right: 16px; top: 36px; font: 600 12px system-ui, sans-serif; padding: 4px 10px; border-radius: 8px; border: 1px solid rgba(0,0,0,.25); background: rgba(255,255,255,.75); cursor: pointer; }
       #fps { position: fixed; right: 16px; bottom: 16px; font: 600 12px ui-monospace, monospace; color: #1b2733; background: rgba(255,255,255,.7); padding: 2px 8px; border-radius: 6px; display: none; }
       #settings { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(15,25,35,.55); z-index: 20; }
@@ -62,7 +81,7 @@
     <div id="status"></div>
     <button id="gear" title="Settings (Esc)">⚙ Settings</button>
     <div id="fps"></div>
-    <div id="help">Click to look · <b>W</b> walk · <b>A/D</b> steer · <b>S</b> turn around · Shift sprint · Space jump · <b>Left-click</b> bite · <b>E</b> mark hydrant · <b>C</b> camera · <b>Esc</b> settings</div>
+    <div id="help"><b>↑</b> walk · <b>← →</b> turn · <b>↓</b> back up · Shift sprint · Space jump · <b>J</b> bite · <b>K</b> talk to people · <b>E</b> mark hydrant · <b>Q</b> bark · <b>M</b> missions · <b>C</b> camera · <b>Esc</b> settings · Walk over food to eat it</div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

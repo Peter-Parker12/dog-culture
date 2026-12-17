@@ -7,9 +7,18 @@ import {
   DAMAGE_CREDIT_WINDOW_MS,
   DOMINANCE_REPEAT_WINDOW_MS,
   DOWNED_SECONDS,
-  HUB_BOUNDS,
+  WORLD_BOUNDS,
+  WORLD_GRID,
+  WORLD_OBSTACLES,
   HUB_CHAMPION,
-  HUB_OBSTACLES,
+  getMission,
+  HUB_LAYOUT,
+  FOOD_HEAL_FRAC,
+  FOOD_REACH_M,
+  FOOD_RESPAWN_S,
+  FOOD_STAMINA_FRAC,
+  VEHICLE_DAMAGE_FRAC,
+  staminaPool,
   HUB_SPAWN,
   MAX_CLIENTS_PER_REGION,
   MAX_INPUT_DT,
@@ -47,13 +56,16 @@ import {
 } from '@dog/shared';
 import { DogState, RegionState } from '@dog/shared/schema';
 import type { Actor, NpcActor, PlayerActor } from './actors';
-import { newRun, objectiveTarget, tryPee } from './missionEngine';
+import { BARK_REACH_M, canStart, newRun, onBark, onDefeat, onInteract, pointsFor, targetRole, tickMission, tryPee, type MissionEvent } from './missionEngine';
+import { spawnVehicles, stepVehicle, VEHICLE_RADIUS, type VehicleActor } from './vehicles';
+import { onCounter } from './missionEngine';
+import { spawnAllHumans, stepHuman, syncHuman, type HumanActor } from './humans';
 import { createNpc, thinkNpc, type NpcSpec } from './npc';
 
 const MAX_QUEUE = 10;
 const MAX_BUDGET = 0.25;
 const MAX_MSGS_PER_SEC = 60; // 30 Hz input + actions + slack
-const NPC_TARGET_COUNT = Number(process.env.DOG_NPC_COUNT ?? 14);
+const NPC_TARGET_COUNT = Number(process.env.DOG_NPC_COUNT ?? 28);
 /** Test hook: DOG_SHIELD_SECONDS=0 disables the new-player spawn shield. */
 const SHIELD_SECONDS = Number(process.env.DOG_SHIELD_SECONDS ?? SPAWN_SHIELD_S);
 const NPC_DOWNED_REMOVE_MS = 2000;
@@ -64,8 +76,9 @@ const scaleOf = (a: Actor) => SIZE_CLASSES[getBreed(a.dog.breedId).sizeClass].mo
 const paramsOf = (a: Actor) => ({
   stats: getBreed(a.dog.breedId).stats,
   modelScale: scaleOf(a),
-  bounds: HUB_BOUNDS,
-  obstacles: HUB_OBSTACLES,
+  bounds: WORLD_BOUNDS,
+  obstacles: WORLD_OBSTACLES,
+  grid: WORLD_GRID,
 });
 
 /**
@@ -77,6 +90,10 @@ export class RegionRoom extends Room<RegionState> {
   maxClients = MAX_CLIENTS_PER_REGION;
   private players = new Map<string, PlayerActor>();
   private npcs = new Map<string, NpcActor>();
+  private humans = new Map<string, HumanActor>();
+  private vehicles = new Map<string, VehicleActor>();
+  /** Food piece id -> epoch ms when it comes back. */
+  private eatenFood = new Map<string, number>();
   private respawnQueue: { at: number; spec: NpcSpec }[] = [];
   private regionId = 'hub';
 
@@ -99,7 +116,40 @@ export class RegionRoom extends Room<RegionState> {
       if (!p || !this.allowMessage(p) || p.dog.status === 'downed') return;
       if (msg?.type === 'bite') this.startBite(p, Date.now());
       else if (msg?.type === 'pee') this.pee(p, Date.now());
+      else if (msg?.type === 'interact') this.missionAction(p, 'interact');
+      else if (msg?.type === 'bark') this.missionAction(p, 'bark');
     });
+
+    this.onMessage(C2S.missionAccept, (client, msg: { missionId?: string }) => {
+      const p = this.players.get(client.sessionId);
+      if (!p || !this.allowMessage(p)) return;
+      const id = typeof msg?.missionId === 'string' ? msg.missionId : '';
+      if (!canStart(id)) return this.notice(p, 'That mission is not available yet.');
+      p.mission = newRun(id);
+      this.sendMissionUpdate(p);
+      this.notice(p, `Mission started: ${getMission(id).name}`);
+    });
+    this.onMessage(C2S.missionAbandon, (client) => {
+      const p = this.players.get(client.sessionId);
+      if (!p || !this.allowMessage(p) || !p.mission) return;
+      p.mission = null;
+      this.sendMissionUpdate(p);
+      this.notice(p, 'Mission abandoned.');
+    });
+
+    if (process.env.DOG_VEHICLES !== '0') {
+      for (const v of spawnVehicles()) {
+        this.vehicles.set(v.id, v);
+        this.state.dogs.set(v.id, v.dog);
+      }
+    }
+    if (process.env.DOG_HUMANS !== '0') {
+      for (const h of spawnAllHumans().slice(0, Number(process.env.DOG_HUMAN_COUNT ?? 1000))) {
+        this.humans.set(h.id, h);
+        syncHuman(h);
+        this.state.dogs.set(h.id, h.dog);
+      }
+    }
 
     for (let i = 0; i < NPC_TARGET_COUNT; i++) this.spawnNpc({});
     if (NPC_TARGET_COUNT > 0) this.spawnNpc({ ...HUB_CHAMPION, champion: true });
@@ -148,12 +198,15 @@ export class RegionRoom extends Room<RegionState> {
       lostTo: new Map(),
       peeReadyAt: 0,
       mission: newRun(),
+      completed: new Set(),
     };
     this.players.set(client.sessionId, player);
     this.syncDog(player);
     this.state.dogs.set(client.sessionId, dog);
     this.sendMissionUpdate(player);
-    this.notice(player, `Welcome, ${dog.name}! Left-click to bite, E to mark poles. Beat dogs your size to evolve faster.`);
+    this.sendMissionLog(player);
+    player.client.send(S2C.food, { eaten: [...this.eatenFood.keys()] });
+    this.notice(player, `Welcome, ${dog.name}! Arrow keys move, J bites, K talks to people, E marks poles. Beat dogs your size to evolve faster.`);
     console.log(`[${this.regionId}] ${dog.name} joined (${this.players.size} players, ${this.npcs.size} NPC dogs)`);
   }
 
@@ -215,6 +268,10 @@ export class RegionRoom extends Room<RegionState> {
     if (isInSafeZone(a.move.x, a.move.z)) {
       if (a.kind === 'player') this.notice(a as PlayerActor, 'No fighting in the safe zone.');
       return;
+    }
+    if (a.kind === 'player') {
+      const bp = a as PlayerActor;
+      if (bp.mission) this.applyMissionEvent(bp, onCounter(bp.mission, 'bites', 1));
     }
     a.attackReadyAt = now + BITE_COOLDOWN_S * 1000;
     a.pendingBiteAt = now + BITE_WINDUP_S * 1000;
@@ -293,7 +350,23 @@ export class RegionRoom extends Room<RegionState> {
     }
     this.broadcast(S2C.downed, { id: victim.id, by: winner?.id ?? null });
 
-    if (winner?.kind === 'player') this.reward(winner as PlayerActor, victim, now);
+    if (winner?.kind === 'player') {
+      this.reward(winner as PlayerActor, victim, now);
+      const wp = winner as PlayerActor;
+      if (wp.mission) {
+        const isNpcDog = victim.kind === 'npc';
+        this.applyMissionEvent(
+          wp,
+          onDefeat(wp.mission, {
+            champion: victim.dog.champion,
+            isNpcDog,
+            sizeClass: getBreed(victim.dog.breedId).sizeClass,
+            breedId: victim.dog.breedId,
+            temperament: victim.dog.temperament,
+          }),
+        );
+      }
+    }
   }
 
   private reward(winner: PlayerActor, victim: Actor, now: number) {
@@ -366,31 +439,112 @@ export class RegionRoom extends Room<RegionState> {
   // ---------------------------------------------------------------- mission
 
   private sendMissionUpdate(p: PlayerActor) {
+    const m = p.mission;
+    if (!m) {
+      p.client.send(S2C.missionUpdate, { missionId: null, progress: 0, target: 0, marked: [], points: [], role: null });
+      return;
+    }
+    const def = getMission(m.missionId);
     p.client.send(S2C.missionUpdate, {
-      missionId: p.mission.missionId,
-      objectiveId: 'mark',
-      progress: p.mission.marked.size,
-      target: objectiveTarget(p.mission.missionId),
-      marked: [...p.mission.marked],
+      missionId: m.missionId,
+      name: def.name,
+      text: m.spec.text,
+      progress: m.spec.kind === 'tail' ? Math.floor(m.progress) : m.progress,
+      target: m.target,
+      marked: [...m.marked],
+      points: pointsFor(m),
+      role: targetRole(m),
+      carrying: m.carrying,
+      endsAt: m.spec.timeLimitSec ? m.startedAt + m.spec.timeLimitSec * 1000 : 0,
     });
+  }
+
+  private sendMissionLog(p: PlayerActor) {
+    p.client.send(S2C.missionLog, { completed: [...p.completed] });
+  }
+
+  /** Applies the outcome of a mission step: text, completion payout, failure. */
+  private applyMissionEvent(p: PlayerActor, ev: MissionEvent) {
+    const m = p.mission;
+    if (!m) return;
+    if (ev.say) {
+      const h = ev.say.humanId ? this.humans.get(ev.say.humanId) : undefined;
+      if (h) {
+        h.reactUntil = Date.now() + 2500;
+        h.yaw = Math.atan2(p.move.x - h.x, p.move.z - h.z);
+        syncHuman(h);
+      }
+      p.client.send(S2C.say, { humanId: ev.say.humanId ?? null, text: ev.say.text });
+    }
+    if (ev.failed) {
+      this.notice(p, ev.failed);
+      p.mission = null;
+      this.sendMissionUpdate(p);
+      return;
+    }
+    if (ev.complete) {
+      this.sendMissionUpdate(p);
+      p.client.send(S2C.missionComplete, { missionId: m.missionId, xp: ev.complete.xp });
+      p.client.send(S2C.xp, { amount: ev.complete.xp, reason: 'mission' });
+      this.applyProgress(p, addXp(p.progress, ev.complete.xp));
+      p.completed.add(m.missionId);
+      p.mission = null;
+      this.sendMissionUpdate(p);
+      this.sendMissionLog(p);
+      return;
+    }
+    if (ev.changed) this.sendMissionUpdate(p);
+  }
+
+  /** Walking over a food scrap eats it (when hurt or tired). The scrap vanishes until it respawns. */
+  private autoEat(p: PlayerActor, now: number) {
+    if (p.dog.status === 'downed') return;
+    const pool = staminaPool(getBreed(p.dog.breedId).stats.sta);
+    if (p.dog.hp >= p.dog.maxHp - 0.5 && p.move.stamina >= pool - 0.5) return;
+    let best: { id: string; d: number } | null = null;
+    for (const f of HUB_LAYOUT.food) {
+      if (this.eatenFood.has(f.id)) continue;
+      const d = Math.hypot(f.x - p.move.x, f.z - p.move.z);
+      if (d <= FOOD_REACH_M && (!best || d < best.d)) best = { id: f.id, d };
+    }
+    if (!best) return;
+    this.eatenFood.set(best.id, now + FOOD_RESPAWN_S * 1000);
+    const hp0 = p.dog.hp;
+    p.dog.hp = Math.min(p.dog.maxHp, p.dog.hp + p.dog.maxHp * FOOD_HEAL_FRAC);
+    const st0 = p.move.stamina;
+    p.move.stamina = Math.min(pool, p.move.stamina + pool * FOOD_STAMINA_FRAC);
+    p.dog.anim = 'eat';
+    p.animUntil = now + 700;
+    p.client.send(S2C.notice, { text: `Yum! +${Math.round(p.dog.hp - hp0)} HP, +${Math.round(p.move.stamina - st0)} stamina` });
+    this.broadcast(S2C.food, { eaten: [...this.eatenFood.keys()] });
+  }
+
+  private missionAction(p: PlayerActor, kind: 'interact' | 'bark') {
+    const now = Date.now();
+    if (!p.mission) return this.notice(p, 'No active mission. Press M to pick one.');
+    const humans = [...this.humans.values()];
+    const ev =
+      kind === 'interact'
+        ? onInteract(p.mission, p.move.x, p.move.z, humans, now)
+        : onBark(p.mission, p.move.x, p.move.z, humans, now);
+    if (kind === 'bark') {
+      p.dog.anim = 'bark';
+      p.animUntil = now + 500;
+    }
+    this.applyMissionEvent(p, ev);
   }
 
   private pee(p: PlayerActor, now: number) {
     if (now < p.peeReadyAt) return;
     p.peeReadyAt = now + PEE_COOLDOWN_MS;
+    if (!p.mission) return this.notice(p, 'No active mission. Press M to pick one.');
     const r = tryPee(p.mission, p.move.x, p.move.z);
     if (r.result === 'no_pole') return this.notice(p, 'No hydrant nearby. Get close to a red hydrant (yellow ring).');
     if (r.result === 'already') return this.notice(p, 'You already marked this hydrant.');
     p.dog.anim = 'pee';
     p.animUntil = now + 1200;
-    this.sendMissionUpdate(p);
-    if (r.result === 'complete') {
-      p.client.send(S2C.missionComplete, { missionId: p.mission.missionId, xp: r.xp });
-      p.client.send(S2C.xp, { amount: r.xp, reason: 'mission' });
-      this.applyProgress(p, addXp(p.progress, r.xp));
-      p.mission = newRun(p.mission.missionId);
-      this.sendMissionUpdate(p);
-    }
+    if (r.result === 'complete') this.applyMissionEvent(p, { changed: true, complete: { xp: r.xp } });
+    else this.sendMissionUpdate(p);
   }
 
   // ---------------------------------------------------------------- tick
@@ -405,16 +559,84 @@ export class RegionRoom extends Room<RegionState> {
       const params = paramsOf(p);
       p.budget = Math.min(MAX_BUDGET, p.budget + dt);
       const before = { x: p.move.x, z: p.move.z };
+      let sprintedDist = 0;
       for (const input of p.queue) {
         p.lastSeq = input.seq;
         if (p.dog.status === 'downed') continue;
         const d = Math.min(input.dt, MAX_INPUT_DT);
         if (p.budget < d) continue; // over budget: drop (speed-hack guard)
         p.budget -= d;
+        const grounded = p.move.y <= 0 && p.move.vy <= 0;
+        const sx = p.move.x;
+        const sz = p.move.z;
         p.move = stepMovement(p.move, { ...input, dt: d }, params);
+        if (input.jump && grounded && p.mission) this.applyMissionEvent(p, onCounter(p.mission, 'jumps', 1));
+        if (input.sprint && p.move.stamina > 0) sprintedDist += Math.hypot(p.move.x - sx, p.move.z - sz);
+      }
+      if (p.mission) {
+        const moved = Math.hypot(p.move.x - before.x, p.move.z - before.z);
+        if (moved > 0.001 && moved < 12) {
+          this.applyMissionEvent(p, onCounter(p.mission, 'travel', moved));
+          if (sprintedDist > 0) this.applyMissionEvent(p, onCounter(p.mission, 'sprint', Math.min(moved, sprintedDist)));
+        }
       }
       p.queue.length = 0;
       this.updateAnim(p, now, before);
+    }
+
+    // Food scraps come back after a while
+    if (this.eatenFood.size) {
+      let back = false;
+      for (const [id, at] of this.eatenFood) {
+        if (now >= at) {
+          this.eatenFood.delete(id);
+          back = true;
+        }
+      }
+      if (back) this.broadcast(S2C.food, { eaten: [...this.eatenFood.keys()] });
+    }
+
+    // Traffic: drive, and knock over dogs that step in front of a car
+    for (const v of this.vehicles.values()) {
+      stepVehicle(v, dt);
+      for (const a of playerList) {
+        if (a.dog.status !== 'alive' || isInSafeZone(a.move.x, a.move.z)) continue;
+        if (a.move.y > 1.4) continue; // jumped clear
+        const reach = VEHICLE_RADIUS + 0.35 * scaleOf(a);
+        if (Math.abs(a.move.x - v.x) > reach + 2 || Math.abs(a.move.z - v.z) > reach + 2) continue;
+        // Car footprint is a long box along its driving axis (4.4 x 2 m).
+        const alongX = v.spec.axis === 'x';
+        const hx = (alongX ? 2.2 : 1) + 0.35 * scaleOf(a);
+        const hz = (alongX ? 1 : 2.2) + 0.35 * scaleOf(a);
+        if (Math.abs(a.move.x - v.x) > hx || Math.abs(a.move.z - v.z) > hz) continue;
+        if ((v.hitUntil.get(a.id) ?? 0) > now) continue;
+        v.hitUntil.set(a.id, now + 1500);
+        const dmg = Math.round(a.dog.maxHp * VEHICLE_DAMAGE_FRAC);
+        a.dog.hp = Math.max(0, a.dog.hp - dmg);
+        a.lastDamagedAt = now;
+        // Knock the dog sideways off the road lane.
+        const side = alongX ? Math.sign(a.move.z - v.z) || 1 : Math.sign(a.move.x - v.x) || 1;
+        if (alongX) a.move.z += side * 2.2;
+        else a.move.x += side * 2.2;
+        this.broadcast(S2C.hit, { attackerId: v.id, targetId: a.id, damage: dmg, hp: a.dog.hp });
+        this.notice(a, 'Watch out for cars!');
+        if (a.dog.hp <= 0) this.defeat(a, now);
+      }
+    }
+
+    for (const p of playerList) this.autoEat(p, now);
+
+    // Humans: walk their loops
+    const humanList = [...this.humans.values()];
+    for (const h of humanList) {
+      stepHuman(h, dt, now);
+      syncHuman(h);
+    }
+    // Mission ticks (visits, tailing, fetching, time limits)
+    for (const p of playerList) {
+      if (!p.mission || p.dog.status === 'downed') continue;
+      const ev = tickMission(p.mission, p.move.x, p.move.z, humanList, now, dt);
+      if (ev.changed || ev.say || ev.complete || ev.failed) this.applyMissionEvent(p, ev);
     }
 
     // NPCs: AI then movement

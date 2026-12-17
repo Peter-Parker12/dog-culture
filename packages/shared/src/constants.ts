@@ -10,7 +10,7 @@ export const INPUT_DT = 1 / INPUT_RATE;
 export const MAX_INPUT_DT = 0.05;
 
 export const GRAVITY = 18;
-export const JUMP_VELOCITY = 5.5;
+export const JUMP_VELOCITY = 6.5; // apex ~1.17 m: clears fences (0.75-1.1 m), not cars or walls
 export const SPRINT_MULTIPLIER = 1.35;
 export const STAMINA_DRAIN_PER_SEC = 15;
 export const STAMINA_REGEN_PER_SEC = 10;
@@ -45,3 +45,19 @@ export const CHAMPION_RESPAWN_SEC = 300; // design: 1800
 export const CHAMPION_STAT_BONUS = 1.25;
 export const NPC_SIGHT_M = 18;
 export const NPC_LEASH_M = 60;
+
+// ---- Population caps (per area / region) ----
+/** Maximum human NPCs in one area. */
+export const MAX_HUMANS_PER_AREA = 50;
+/** Maximum moving vehicles in one area. */
+export const MAX_VEHICLES_PER_AREA = 30;
+
+// ---- Food (trash cans) and traffic ----
+/** One food piece restores this fraction of max HP and of the stamina pool. */
+export const FOOD_HEAL_FRAC = 0.12;
+export const FOOD_STAMINA_FRAC = 0.3;
+/** Food is eaten automatically when a dog that needs it gets this close. */
+export const FOOD_REACH_M = 1.2;
+export const FOOD_RESPAWN_S = 300;
+/** A car hit costs this fraction of max HP. */
+export const VEHICLE_DAMAGE_FRAC = 0.1;

@@ -51,6 +51,9 @@ export const S2C = {
   missionComplete: 'mission_complete',
   duelRequest: 'duel_request',
   notice: 'notice',
+  say: 'say',
+  missionLog: 'mission_log',
+  food: 'food',
 } as const;
 
 export function sanitizeName(raw: unknown): string {

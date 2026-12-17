@@ -18,10 +18,9 @@ const SECTIONS: { title: string; rows: Row[] }[] = [
         hint: 'Press C in game to switch.',
       },
       { kind: 'range', key: 'camDistance', label: 'Camera distance', min: 1.5, max: 7, step: 0.1, fmt: (v) => `${v.toFixed(1)} m` },
+      { kind: 'range', key: 'camHeight', label: 'Camera height', min: 0.05, max: 1.0, step: 0.05, fmt: (v) => v.toFixed(2) },
       { kind: 'range', key: 'fov', label: 'Field of view', min: 50, max: 95, step: 1, fmt: (v) => `${v}°` },
-      { kind: 'range', key: 'sensitivity', label: 'Mouse sensitivity', min: 0.2, max: 3, step: 0.1, fmt: (v) => `${v.toFixed(1)}x` },
       { kind: 'range', key: 'turnRate', label: 'Keyboard turn speed', min: 1.2, max: 4.5, step: 0.1, fmt: (v) => `${v.toFixed(1)}` },
-      { kind: 'check', key: 'invertY', label: 'Invert mouse Y' },
     ],
   },
   {
@@ -34,6 +33,7 @@ const SECTIONS: { title: string; rows: Row[] }[] = [
         options: [['low', 'Low (fastest)'], ['medium', 'Medium'], ['high', 'High (sharpest)']],
         hint: 'Lower this if the game stutters.',
       },
+      { kind: 'check', key: 'autoQuality', label: 'Auto-lower quality when laggy' },
       { kind: 'check', key: 'shadows', label: 'Shadows' },
       { kind: 'check', key: 'nameTags', label: 'Show name tags' },
       { kind: 'check', key: 'showFps', label: 'Show FPS counter' },
@@ -60,7 +60,7 @@ export interface SettingsUi {
 export function initSettingsUi(onResume: () => void): SettingsUi {
   const root = document.createElement('div');
   root.id = 'settings';
-  root.innerHTML = '<div class="panel"><h2>Settings</h2><div class="body"></div><div class="actions"><button id="set-reset">Reset to defaults</button><button id="set-resume" class="primary">Resume game</button></div></div>';
+  root.innerHTML = '<div class="panel"><h2>Settings</h2><div class="body"></div><div class="actions"><button id="set-reset">Reset to defaults</button><button id="set-resume" class="primary">Close</button></div></div>';
   document.body.appendChild(root);
   const body = root.querySelector('.body')!;
   const refreshers: (() => void)[] = [];

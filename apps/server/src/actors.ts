@@ -35,7 +35,12 @@ export interface PlayerActor extends Actor {
   /** Times each opponent defeated this player (win-trading check). */
   lostTo: Map<string, number[]>;
   peeReadyAt: number;
-  mission: MissionRun;
+  /** Active mission, or null when the player has none (pick one with M). */
+  mission: MissionRun | null;
+  /** Mission ids this player has completed (this session). */
+  completed: Set<string>;
+  /** Input flag: sprinted during the last movement update. */
+  sprinted?: boolean;
 }
 
 export type Temperament = 'friendly' | 'neutral' | 'territorial' | 'aggressive';
@@ -52,6 +57,10 @@ export interface NpcAi {
   fleeUntil: number;
   intruderId?: string;
   intruderSince: number;
+  /** Stuck detection: position sampled every ~0.5 s while trying to move. */
+  stuckAt?: number;
+  stuckX?: number;
+  stuckZ?: number;
 }
 
 export interface NpcActor extends Actor {

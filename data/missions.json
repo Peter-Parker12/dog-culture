@@ -47,14 +47,14 @@
     {
       "id": "greet_neighbors",
       "name": "Greet the Neighbors",
-      "description": "Wag at 3 neighbors.",
+      "description": "Wag at 3 different neighbors.",
       "difficulty": "easy",
       "mode": "solo",
       "maxPlayers": 1,
       "xp": 25,
       "bones": 13,
       "suggestedTerritory": "r1_pug",
-      "implemented": false,
+      "implemented": true,
       "objectives": [
         {
           "id": "greet",
@@ -74,7 +74,7 @@
       "xp": 20,
       "bones": 10,
       "suggestedTerritory": "r1_pug",
-      "implemented": false,
+      "implemented": true,
       "objectives": [
         {
           "id": "beg",
@@ -93,7 +93,7 @@
       "xp": 30,
       "bones": 15,
       "suggestedTerritory": "r3_golden",
-      "implemented": false,
+      "implemented": true,
       "objectives": [
         {
           "id": "fetch",
@@ -113,7 +113,7 @@
       "xp": 10,
       "bones": 5,
       "suggestedTerritory": "r2_cocker",
-      "implemented": false,
+      "implemented": true,
       "objectives": [
         {
           "id": "mud",
@@ -153,7 +153,7 @@
       "xp": 20,
       "bones": 10,
       "suggestedTerritory": "r2_poodle",
-      "implemented": false,
+      "implemented": true,
       "objectives": [
         {
           "id": "drink",
@@ -173,7 +173,7 @@
       "xp": 15,
       "bones": 8,
       "suggestedTerritory": "r2_poodle",
-      "implemented": false,
+      "implemented": true,
       "objectives": [
         {
           "id": "pose",
@@ -212,7 +212,7 @@
       "xp": 60,
       "bones": 30,
       "suggestedTerritory": "r1_pug",
-      "implemented": false,
+      "implemented": true,
       "objectives": [
         {
           "id": "talk",
@@ -232,7 +232,7 @@
       "xp": 80,
       "bones": 40,
       "timeLimitSec": 180,
-      "implemented": false,
+      "implemented": true,
       "objectives": [
         {
           "id": "deliver",
@@ -252,7 +252,7 @@
       "xp": 100,
       "bones": 50,
       "suggestedTerritory": "r4_doberman",
-      "implemented": false,
+      "implemented": true,
       "objectives": [
         {
           "id": "tail",
@@ -332,7 +332,7 @@
       "xp": 60,
       "bones": 30,
       "suggestedTerritory": "r1_corgi",
-      "implemented": false,
+      "implemented": true,
       "objectives": [
         {
           "id": "bark",
@@ -367,12 +367,12 @@
       "name": "Park Race",
       "description": "Race through the park checkpoints.",
       "difficulty": "medium",
-      "mode": "competitive",
+      "mode": "solo",
       "maxPlayers": 8,
       "xp": 100,
       "bones": 50,
       "suggestedTerritory": "r2_cocker",
-      "implemented": false,
+      "implemented": true,
       "objectives": [
         {
           "id": "race",
@@ -384,7 +384,8 @@
             "cp4"
           ]
         }
-      ]
+      ],
+      "timeLimitSec": 90
     },
     {
       "id": "trash_raid",
@@ -503,7 +504,7 @@
       "maxPlayers": 1,
       "xp": 300,
       "bones": 150,
-      "implemented": false,
+      "implemented": true,
       "objectives": [
         {
           "id": "duel",

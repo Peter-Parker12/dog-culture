@@ -31,7 +31,13 @@ base.height = Math.ceil(MAP_H * BASE_PPM);
     b.fill();
   }
   b.fillStyle = '#7b6d62';
-  for (const h of HUB_LAYOUT.buildings) b.fillRect(h.minX, h.minZ, h.maxX - h.minX, h.maxZ - h.minZ);
+  for (const h of HUB_LAYOUT.buildings) {
+    b.save();
+    b.translate(h.cx, h.cz);
+    b.rotate(-h.rot); // canvas y points the same way as world z, so a yaw of r turns local x toward (cos r, -sin r)
+    b.fillRect(-h.hw, -h.hd, h.hw * 2, h.hd * 2);
+    b.restore();
+  }
   b.lineCap = 'round';
   b.lineJoin = 'round';
   b.strokeStyle = '#4a4f55';

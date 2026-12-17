@@ -87,8 +87,8 @@ export function buildBlocks(parent: THREE.Object3D, list: BuildingDef[]) {
   const tops: THREE.BufferGeometry[] = [];
   const mats = new Map<string, THREE.Material>();
   for (const b of list) {
-    const w = b.maxX - b.minX;
-    const d = b.maxZ - b.minZ;
+    const w = b.hw * 2;
+    const d = b.hd * 2;
     const g = new THREE.BoxGeometry(w, b.height, d);
     const uv = g.getAttribute('uv') as THREE.BufferAttribute;
     for (let f = 0; f < 6; f++) {
@@ -98,7 +98,8 @@ export function buildBlocks(parent: THREE.Object3D, list: BuildingDef[]) {
         uv.setXY(v, uv.getX(v) * (fw / 6), uv.getY(v) * Math.max(1, b.floors / 2));
       }
     }
-    g.translate((b.minX + b.maxX) / 2, b.height / 2, (b.minZ + b.maxZ) / 2);
+    g.rotateY(b.rot);
+    g.translate(b.cx, b.height / 2, b.cz);
     const idx = Array.from(g.getIndex()!.array as ArrayLike<number>);
     const faceIdx = (f: number) => idx.slice(f * 6, f * 6 + 6);
     const side = g.clone();

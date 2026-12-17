@@ -10,13 +10,21 @@ export interface Rect {
 export type BuildingStyle = 'brick' | 'stucco' | 'glass' | 'shop' | 'warehouse' | 'house' | 'tube';
 export type Side = 'n' | 's' | 'e' | 'w';
 
+/** minX..maxZ is the bounding box of the (possibly rotated) footprint. */
 export interface BuildingDef extends AABB {
   id: string;
   style: BuildingStyle;
   floors: number;
   /** Palette index, for stable colors on both sides. */
   tint: number;
+  /** Nearest compass side of the street frontage (kept for convenience; the real orientation is `rot`). */
   front: Side;
+  /** Footprint centre, half extents (hw across the facade, hd deep) and yaw. Local +x runs along the street, local +z faces it. */
+  cx: number;
+  cz: number;
+  hw: number;
+  hd: number;
+  rot: number;
   sign?: string;
   awning?: number;
 }

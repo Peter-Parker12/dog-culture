@@ -108,8 +108,11 @@ export interface RoadHit {
   /** Nearest point on the centre line. */
   px: number;
   pz: number;
+  /** Unit direction of the nearest segment. */
+  tx: number;
+  tz: number;
 }
-const MISS: RoadHit = { edge: Infinity, road: -1, px: 0, pz: 0 };
+const MISS: RoadHit = { edge: Infinity, road: -1, px: 0, pz: 0, tx: 1, tz: 0 };
 
 /** Nearest road edge. `ignore` skips some roads (e.g. footpaths). */
 export function nearestRoad(x: number, z: number, ignore?: (r: Road) => boolean): RoadHit {
@@ -128,7 +131,10 @@ export function nearestRoad(x: number, z: number, ignore?: (r: Road) => boolean)
     t = t < 0 ? 0 : t > 1 ? 1 : t;
     const px = ax + dx * t, pz = az + dz * t;
     const edge = Math.hypot(x - px, z - pz) - r.w / 2;
-    if (edge < best.edge) best = { edge, road: segs[o], px, pz };
+    if (edge < best.edge) {
+      const l = Math.sqrt(l2) || 1;
+      best = { edge, road: segs[o], px, pz, tx: dx / l, tz: dz / l };
+    }
   }
   return best;
 }

@@ -54,6 +54,18 @@ class RectHash {
       }
     }
   }
+  /** Indices of items whose cells touch the (grown) box. */
+  query(b: AABB, margin: number): number[] {
+    const C = RectHash.C;
+    const out = new Set<number>();
+    for (let cz = Math.floor((b.minZ - margin) / C); cz <= Math.floor((b.maxZ + margin) / C); cz++) {
+      for (let cx = Math.floor((b.minX - margin) / C); cx <= Math.floor((b.maxX + margin) / C); cx++) {
+        const l = this.cells.get(this.key(cx, cz));
+        if (l) for (const i of l) out.add(i);
+      }
+    }
+    return [...out];
+  }
   hits(b: AABB, margin: number): boolean {
     const C = RectHash.C;
     for (let cz = Math.floor((b.minZ - margin) / C); cz <= Math.floor((b.maxZ + margin) / C); cz++) {
@@ -117,6 +129,69 @@ export function sampleAlong(p: number[], step: number, offset = 0) {
   return out;
 }
 
+interface Obb {
+  cx: number;
+  cz: number;
+  hw: number;
+  hd: number;
+  rot: number;
+}
+const axes = (o: Obb) => ({ ux: Math.cos(o.rot), uz: -Math.sin(o.rot), vx: Math.sin(o.rot), vz: Math.cos(o.rot) });
+const corners = (o: Obb): [number, number][] => {
+  const a = axes(o);
+  return ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as const).map(([i, j]) => [o.cx + a.ux * o.hw * i + a.vx * o.hd * j, o.cz + a.uz * o.hw * i + a.vz * o.hd * j]);
+};
+const bboxOf = (o: Obb, height: number): AABB => {
+  const c = corners(o);
+  const xs = c.map((p) => p[0]);
+  const zs = c.map((p) => p[1]);
+  return { minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs), height };
+};
+/** Separating-axis test between two oriented footprints, each grown by `margin / 2`. */
+export function obbOverlap(a: Obb, b: Obb, margin = 0): boolean {
+  const A = axes(a), B = axes(b);
+  const ha = [a.hw + margin / 2, a.hd + margin / 2];
+  const hb = [b.hw + margin / 2, b.hd + margin / 2];
+  const dx = b.cx - a.cx, dz = b.cz - a.cz;
+  for (const [ax, az] of [[A.ux, A.uz], [A.vx, A.vz], [B.ux, B.uz], [B.vx, B.vz]]) {
+    const ra = ha[0] * Math.abs(A.ux * ax + A.uz * az) + ha[1] * Math.abs(A.vx * ax + A.vz * az);
+    const rb = hb[0] * Math.abs(B.ux * ax + B.uz * az) + hb[1] * Math.abs(B.vx * ax + B.vz * az);
+    if (Math.abs(dx * ax + dz * az) > ra + rb) return false;
+  }
+  return true;
+}
+/** Collider for a footprint: one box when it is axis-aligned, else a staircase of thin strips that covers it. */
+function slicesOf(o: Obb, height: number): AABB[] {
+  const bb = bboxOf(o, height);
+  const s = Math.abs(Math.sin(2 * o.rot));
+  if (s < 0.03) return [bb];
+  const poly = corners(o);
+  const out: AABB[] = [];
+  const W = 2;
+  for (let x = bb.minX; x < bb.maxX - 0.01; x += W) {
+    const xa = x, xb = Math.min(bb.maxX, x + W);
+    let pts = poly;
+    for (const [keep, lim] of [[1, xa], [-1, xb]] as const) {
+      const next: [number, number][] = [];
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i], q = pts[(i + 1) % pts.length];
+        const pin = keep * (p[0] - lim) >= 0, qin = keep * (q[0] - lim) >= 0;
+        if (pin) next.push(p);
+        if (pin !== qin) {
+          const t = (lim - p[0]) / (q[0] - p[0]);
+          next.push([lim, p[1] + (q[1] - p[1]) * t]);
+        }
+      }
+      pts = next;
+      if (!pts.length) break;
+    }
+    if (pts.length < 3) continue;
+    const zs = pts.map((p) => p[1]);
+    out.push({ minX: xa, maxX: xb, minZ: Math.min(...zs), maxZ: Math.max(...zs), height });
+  }
+  return out.length ? out : [bb];
+}
+
 export function generateCity(seed = 20260901): CityLayout {
   const rng = mulberry32(seed);
   const rand = (a: number, b: number) => a + rng() * (b - a);
@@ -178,11 +253,13 @@ export function generateCity(seed = 20260901): CityLayout {
       }
       hash.add(box(lm.x, lm.z, g.hx, g.hz, g.height));
       // Keep a lane from the landmark to the nearest street free of buildings, so it can be reached on foot.
-      const road = nearestRoad(lm.x, lm.z);
+      // The mission point is in front of the landmark (+z side).
+      const fx = lm.x, fz = lm.z + g.hz + 3;
+      const road = nearestRoad(fx, fz);
       if (road.road >= 0 && road.edge < 80) {
-        const dx = road.px - lm.x, dz = road.pz - lm.z;
+        const dx = road.px - fx, dz = road.pz - fz;
         const len = Math.hypot(dx, dz);
-        for (let t = Math.max(g.hx, g.hz); t < len; t += 3) RES.push({ x: lm.x + (dx / len) * t, z: lm.z + (dz / len) * t, r: 2.6 });
+        for (let t = 0; t < len; t += 3) RES.push({ x: fx + (dx / len) * t, z: fz + (dz / len) * t, r: 2.8 });
       }
     }
     L.landmarks.push(lm);
@@ -249,6 +326,27 @@ export function generateCity(seed = 20260901): CityLayout {
   };
   let bi = 0;
   const CLEAR = 1.8;
+  const obbs: Obb[] = [];
+  const bhash = new RectHash();
+  const pendingSlices: AABB[] = [];
+  /** Footprint (corners, edge midpoints, centre) clear of roads, water and parks. */
+  const footClear = (o: Obb): boolean => {
+    const a = axes(o);
+    for (const i of [-1, 0, 1]) {
+      for (const j of [-1, 0, 1]) {
+        const x = o.cx + a.ux * o.hw * i + a.vx * o.hd * j;
+        const z = o.cz + a.uz * o.hw * i + a.vz * o.hd * j;
+        if (isWater(x, z) || isPark(x, z) || roadEdge(x, z) < CLEAR) return false;
+      }
+    }
+    return true;
+  };
+  const footFree = (o: Obb, height: number): boolean => {
+    const bb = bboxOf(o, height);
+    if (!inBounds(bb) || reserved(bb) || hash.hits(bb, 0.6) || !footClear(o)) return false;
+    for (const i of bhash.query(bb, 2)) if (obbOverlap(o, obbs[i], 1.4)) return false;
+    return true;
+  };
   // Two interleaved passes: the second fills the gaps the first left between buildings.
   for (const pass of [0, 1]) for (let gx = MAP_BOUNDS.minX + 6 + pass * STEP * 0.5; gx < MAP_BOUNDS.maxX - 6; gx += STEP) {
     for (let gz = MAP_BOUNDS.minZ + 6 + pass * STEP * 0.5; gz < MAP_BOUNDS.maxZ - 6; gz += STEP) {
@@ -260,45 +358,62 @@ export function generateCity(seed = 20260901): CityLayout {
       const d = districtAt(x, z);
       const p = (hit.edge < 14 ? 0.95 : hit.edge < 30 ? 0.8 : 0.35) * dens[d];
       if (rng() > p) continue;
-      const fdx = hit.px - x, fdz = hit.pz - z;
-      const front: Side = Math.abs(fdx) > Math.abs(fdz) ? (fdx > 0 ? 'e' : 'w') : fdz > 0 ? 's' : 'n';
+      // Orientation: facade parallel to the street, door facing it.
+      let rot = Math.atan2(-hit.tz, hit.tx);
+      const vx = Math.sin(rot), vz = Math.cos(rot);
+      if (vx * (hit.px - x) + vz * (hit.pz - z) < 0) rot += Math.PI;
+      const quarter = Math.round(rot / (Math.PI / 2)) * (Math.PI / 2);
+      if (Math.abs(rot - quarter) < 0.05) rot = quarter; // street already on the grid: stay exactly square
       const st = style(d, Math.hypot(x, z));
       const narrow = st.style === 'tube' || st.style === 'shop' || st.style === 'house';
       const fw = st.style === 'glass' ? rand(7, 9) : narrow ? rand(4.2, 6) : rand(6, 9);
       const dp = st.style === 'glass' ? rand(8, 10) : narrow ? rand(8, 11) : rand(7, 10);
-      const alongX = front === 'n' || front === 's';
-      const hx = (alongX ? fw : dp) / 2;
-      const hz = (alongX ? dp : fw) / 2;
       const floors = st.floors;
       const height = st.style === 'house' ? floors * 3 + 0.5 : Math.max(floors * (st.style === 'tube' ? 3.4 : 3.2), st.style === 'shop' || st.style === 'tube' ? 4.4 : 3.2);
-      let bx = x, bz = z;
-      const rect = (cx: number, cz: number): AABB => box(cx, cz, hx, hz, height);
-      if (!inBounds(rect(bx, bz)) || !clearOfRoads(rect(bx, bz), CLEAR) || reserved(rect(bx, bz)) || hash.hits(rect(bx, bz), 1.4)) continue;
-      // Slide toward the street so the shopfronts line the kerb.
-      const sx = front === 'e' ? 1 : front === 'w' ? -1 : 0;
-      const sz = front === 's' ? 1 : front === 'n' ? -1 : 0;
-      for (let k = 0; k < 14; k++) {
-        const nx = bx + sx * 0.6, nz = bz + sz * 0.6;
-        const r = rect(nx, nz);
-        if (!inBounds(r) || !clearOfRoads(r, CLEAR) || hash.hits(r, 1.4) || reserved(r)) break;
-        bx = nx;
-        bz = nz;
+      // Small lots first try a smaller footprint.
+      let sc = 1;
+      const at = (cx: number, cz: number): Obb => ({ cx, cz, hw: (fw * Math.max(sc, 0.8)) / 2, hd: (dp * sc) / 2, rot });
+      let o = at(x, z);
+      let fits = false;
+      for (sc of [1, 0.75, 0.55]) {
+        o = at(x, z);
+        if (footFree(o, height)) {
+          fits = true;
+          break;
+        }
       }
-      const b = rect(bx, bz);
+      if (!fits) continue;
+      // Slide toward the street so the shopfronts line the kerb.
+      const sx = Math.sin(rot), sz = Math.cos(rot);
+      for (let k = 0; k < 14; k++) {
+        const n = at(o.cx + sx * 0.6, o.cz + sz * 0.6);
+        if (!footFree(n, height)) break;
+        o = n;
+      }
+      const bb = bboxOf(o, height);
       const shop = st.style === 'shop' || st.style === 'tube';
+      const front: Side = Math.abs(sx) > Math.abs(sz) ? (sx > 0 ? 'e' : 'w') : sz > 0 ? 's' : 'n';
       L.buildings.push({
-        ...b,
+        ...bb,
         id: `b${bi++}`,
         style: st.style,
         floors,
         tint: Math.floor(rng() * 6),
         front,
+        cx: o.cx,
+        cz: o.cz,
+        hw: o.hw,
+        hd: o.hd,
+        rot: o.rot,
         sign: shop ? pick(SHOP_SIGNS) : undefined,
         awning: shop ? Math.floor(rng() * 5) : undefined,
       });
-      hash.add(b);
+      obbs.push(o);
+      bhash.add(bb);
+      pendingSlices.push(...slicesOf(o, height));
     }
   }
+  for (const sl of pendingSlices) hash.add(sl);
 
   // ---------------------------------------------------------------- park: trees, statue, agility course
   const polyInfo = PARKS.map((p) => {

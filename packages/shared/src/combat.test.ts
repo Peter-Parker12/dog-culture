@@ -60,7 +60,7 @@ describe('missions data', () => {
   });
 });
 
-import { HUB_CHAMPION, HUB_LAYOUT, HUB_OBSTACLES, HUB_POLES, HUB_SPAWN, MAP_BOUNDS, generateCity, isWater, nearestRoad, roadEdge } from './index';
+import { HUB_CHAMPION, HUB_LAYOUT, HUB_OBSTACLES, HUB_POLES, HUB_SPAWN, MAP_BOUNDS, generateCity, obbOverlap, isWater, nearestRoad, roadEdge } from './index';
 
 describe('the real Ho Chi Minh City layout', () => {
   const inside = (x: number, z: number, m = 0) =>
@@ -103,14 +103,17 @@ describe('the real Ho Chi Minh City layout', () => {
     for (const p of HUB_POLES) expect(inside(p.x, p.z, 0.8)).toBe(false);
     expect(inside(HUB_CHAMPION.x, HUB_CHAMPION.z, 1.5)).toBe(false);
   });
-  it('no two buildings overlap', () => {
+  it('no two buildings overlap (oriented boxes)', () => {
     const b = [...HUB_LAYOUT.buildings].sort((p, q) => p.minX - q.minX);
     for (let i = 0; i < b.length; i++) {
       for (let j = i + 1; j < b.length && b[j].minX < b[i].maxX; j++) {
-        const overlap = b[i].minZ < b[j].maxZ && b[i].maxZ > b[j].minZ;
-        expect(overlap).toBe(false);
+        expect(obbOverlap(b[i], b[j]), `${b[i].id} ${b[j].id}`).toBe(false);
       }
     }
+  });
+  it('most buildings are turned to face their street', () => {
+    const turned = HUB_LAYOUT.buildings.filter((b) => Math.abs(Math.sin(2 * b.rot)) > 0.1).length;
+    expect(turned / HUB_LAYOUT.buildings.length).toBeGreaterThan(0.3);
   });
 });
 

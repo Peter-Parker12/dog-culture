@@ -162,20 +162,22 @@ function mergeStatic(group: THREE.Group) {
 }
 
 function buildBuilding(parent: THREE.Object3D, b: BuildingDef, rim: Inst[], units: Inst[], tanks: Inst[]) {
-  const w = b.maxX - b.minX;
-  const d = b.maxZ - b.minZ;
+  const w = b.hw * 2;
+  const d = b.hd * 2;
   const h = b.height;
-  const cx = (b.minX + b.maxX) / 2;
-  const cz = (b.minZ + b.maxZ) / 2;
-
-  // Entrance group in the building's local frame: +z points out into the street.
-  const [ox, oz] = OUT[b.front];
+  const cos = Math.cos(b.rot);
+  const sin = Math.sin(b.rot);
+  /** Building-local (x along the street, z toward it) to world. */
+  const W = (lx: number, lz: number) => ({ x: b.cx + lx * cos + lz * sin, z: b.cz - lx * sin + lz * cos });
+  // Everything below lives in the building's own frame; local +z points out into the street.
+  const g = new THREE.Group();
+  g.position.set(b.cx, 0, b.cz);
+  g.rotation.y = b.rot;
+  parent.add(g);
   const front = new THREE.Group();
-  const fx = b.front === 'e' ? b.maxX : b.front === 'w' ? b.minX : cx;
-  const fz = b.front === 'n' ? b.minZ : b.front === 's' ? b.maxZ : cz;
-  front.position.set(fx, 0, fz);
-  front.rotation.y = Math.atan2(ox, oz);
-  const fw = b.front === 'n' || b.front === 's' ? w : d;
+  front.position.set(0, 0, d / 2);
+  g.add(front);
+  const fw = w;
   const add = (m: THREE.Mesh, x: number, y: number, z: number) => {
     m.position.set(x, y, z);
     m.castShadow = true;
@@ -198,39 +200,34 @@ function buildBuilding(parent: THREE.Object3D, b: BuildingDef, rim: Inst[], unit
     add(new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.4, 0.2), doorMat), 0, 1.2, 0.1);
   }
   add(new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.14, 0.9), stepMat), 0, 0.07, 0.45);
-  parent.add(front);
 
   // Rooftops
   if (b.style === 'house') {
     const roofH = 2.4;
     const roof = new THREE.Mesh(new THREE.ConeGeometry(1, 1, 4, 1).rotateY(Math.PI / 4), tileRoofMats[b.tint % tileRoofMats.length]);
     roof.scale.set((w / Math.SQRT2) * 1.1, roofH, (d / Math.SQRT2) * 1.1);
-    roof.position.set(cx, h + roofH / 2, cz);
+    roof.position.set(0, h + roofH / 2, 0);
     roof.castShadow = true;
-    parent.add(roof);
+    g.add(roof);
     const chim = new THREE.Mesh(new THREE.BoxGeometry(0.7, 2.2, 0.7), stepMat);
-    chim.position.set(cx + w * 0.22, h + 1.4, cz + d * 0.1);
+    chim.position.set(w * 0.22, h + 1.4, d * 0.1);
     chim.castShadow = true;
-    parent.add(chim);
+    g.add(chim);
   } else {
     const t = 0.35;
-    rim.push(
-      { x: cx, y: h + 0.3, z: b.minZ + t / 2, s: [w, 0.6, t] },
-      { x: cx, y: h + 0.3, z: b.maxZ - t / 2, s: [w, 0.6, t] },
-      { x: b.minX + t / 2, y: h + 0.3, z: cz, s: [t, 0.6, d - 2 * t] },
-      { x: b.maxX - t / 2, y: h + 0.3, z: cz, s: [t, 0.6, d - 2 * t] },
-    );
+    const r = b.rot;
+    const edges: [number, number, number, number][] = [[0, -d / 2 + t / 2, w, t], [0, d / 2 - t / 2, w, t], [-w / 2 + t / 2, 0, t, d - 2 * t], [w / 2 - t / 2, 0, t, d - 2 * t]];
+    for (const [lx, lz, sw, sd] of edges) rim.push({ ...W(lx, lz), y: h + 0.3, rot: r, s: [sw, 0.6, sd] });
     const nUnits = Math.floor(rnd() * 3);
     for (let i = 0; i < nUnits; i++) {
       units.push({
-        x: b.minX + 2.5 + rnd() * Math.max(0.1, w - 5),
+        ...W(-w / 2 + 2.5 + rnd() * Math.max(0.1, w - 5), -d / 2 + 2.5 + rnd() * Math.max(0.1, d - 5)),
         y: h + 0.7,
-        z: b.minZ + 2.5 + rnd() * Math.max(0.1, d - 5),
-        rot: rnd() * 3,
+        rot: r + rnd() * 3,
         s: [1.2 + rnd() * 1.4, 1.2 + rnd() * 0.6, 1.2 + rnd() * 1.4],
       });
     }
-    if (b.floors >= 5 && rnd() < 0.5) tanks.push({ x: cx + (rnd() - 0.5) * w * 0.4, y: h + 0.6, z: cz + (rnd() - 0.5) * d * 0.4 });
+    if (b.floors >= 5 && rnd() < 0.5) tanks.push({ ...W((rnd() - 0.5) * w * 0.4, (rnd() - 0.5) * d * 0.4), y: h + 0.6 });
   }
 }
 

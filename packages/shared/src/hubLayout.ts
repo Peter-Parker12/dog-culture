@@ -3,7 +3,7 @@ import type { AABB } from './movement';
 import type { BuildingDef, FenceSeg, FoodPiece, PlacedLandmark, PropPoint } from './layoutTypes';
 
 export * from './layoutTypes';
-export { PLAZA_RADIUS, SHOP_SIGNS, generateCity, sampleAlong } from './city';
+export { PLAZA_RADIUS, SHOP_SIGNS, generateCity, sampleAlong, obbOverlap } from './city';
 
 /** The city around the spawn (Nguyen Hue walking street, District 1). Everything is generated in city.ts. */
 export const HUB_POLES = CITY.poles;

@@ -5,6 +5,7 @@ import {
   ROADS,
   WATER_RECTS,
   districtAt,
+  inMap,
   isPark,
   isWater,
   nearestRoad,
@@ -20,7 +21,7 @@ import type { AABB } from './movement';
  * land between the streets; props, landmarks and mission anchors are placed deterministically so the server
  * and the client build the same world.
  */
-export const SHOP_SIGNS = ['PHỞ 24', 'CÀ PHÊ SỮA', 'BÁNH MÌ', 'TIỆM THÚ CƯNG', 'BÚN BÒ HUẾ', 'CƠM TẤM', 'TRÀ ĐÁ', 'XE MÁY'];
+export const SHOP_SIGNS = ['PHỞ 24', 'CÀ PHÊ SỮA', 'BÁNH MÌ', 'TIỆM THÚ CƯNG', 'BÚN BÒ HUẾ', 'CƠM TẤM', 'TRÀ ĐÁ', 'XE MÁY', 'HỦ TIẾU', 'BÚN RIÊU', 'CHÈ', 'NHÀ THUỐC', 'TẠP HÓA', 'SỬA XE', 'TIỆM VÀNG', 'QUÁN NHẬU', 'BÁNH XÈO', 'PHỞ BÒ', 'CƠM GÀ', 'TRÀ SỮA'];
 export const PLAZA_RADIUS = 16;
 
 function mulberry32(seed: number) {
@@ -91,6 +92,8 @@ export interface CityLayout {
   benches: PropPoint[];
   bins: PropPoint[];
   stalls: PropPoint[];
+  /** Saigon pavement food: variant 0 cafe (stools + parasol), 1 banh mi cart, 2 hu tieu cart. */
+  streetStalls: PropPoint[];
   hydrants: PropPoint[];
   hurdles: PropPoint[];
   trashCans: PropPoint[];
@@ -198,7 +201,7 @@ export function generateCity(seed = 20260901): CityLayout {
   const pick = <T,>(a: readonly T[]): T => a[Math.floor(rng() * a.length)];
   const hash = new RectHash();
   const L: CityLayout = {
-    buildings: [], trees: [], lamps: [], cars: [], bikes: [], benches: [], bins: [], stalls: [], hydrants: [], hurdles: [],
+    buildings: [], trees: [], lamps: [], cars: [], bikes: [], benches: [], bins: [], stalls: [], streetStalls: [], hydrants: [], hurdles: [],
     trashCans: [], food: [], fences: [], landmarks: [], poles: [], champion: { x: 0, z: 0 }, fountain: { x: 0, z: -9, r: 2.6 },
     park: { x: 0, z: 0, name: '' }, obstacles: hash.items,
   };
@@ -545,6 +548,28 @@ export function generateCity(seed = 20260901): CityLayout {
       const x = bt.x + Math.cos(a) * (bt.hx + 5.5);
       const z = bt.z + Math.sin(a) * (bt.hz + 5.5);
       if (tryAdd(box(x, z, 1.4, 1.0, 2.2), 0.6, 0.6)) L.stalls.push({ x, z, rot: Math.round(a / (Math.PI / 2)) * (Math.PI / 2), variant: k % 3 });
+    }
+  }
+
+  // ---------------------------------------------------------------- Saigon street food on the pavements
+  {
+    const srng = mulberry32(seed + 7);
+    let n = 0;
+    for (const road of ROADS) {
+      if (road.bridge || road.cls === 'trunk' || road.cls === 'trunk_link') continue;
+      if (road.w < 6) continue;
+      for (const s of sampleAlong(road.p, 34, srng() * 34)) {
+        if (n >= 900) break;
+        const r = Math.hypot(s.x, s.z);
+        if (r < PLAZA_RADIUS + 6 || !inMap(s.x, s.z) || srng() > (r < 350 ? 0.8 : r < 900 ? 0.4 : 0.2)) continue;
+        const side = srng() < 0.5 ? 1 : -1;
+        const q = curb(road, s, side, 2.4);
+        const variant = Math.floor(srng() * 3);
+        if (tryAdd(box(q.x, q.z, 1.1, 1.1, 1.5), 0.4, 0.3)) {
+          L.streetStalls.push({ x: q.x, z: q.z, rot: Math.atan2(s.dz * side, -s.dx * side), variant });
+          n++;
+        }
+      }
     }
   }
 

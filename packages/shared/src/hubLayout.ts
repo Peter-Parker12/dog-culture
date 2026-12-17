@@ -27,6 +27,7 @@ export interface HubLayout {
   benches: PropPoint[];
   bins: PropPoint[];
   stalls: PropPoint[];
+  streetStalls: PropPoint[];
   hydrants: PropPoint[];
   hurdles: PropPoint[];
   bikes: PropPoint[];
@@ -45,6 +46,7 @@ export const HUB_LAYOUT: HubLayout = {
   benches: CITY.benches,
   bins: CITY.bins,
   stalls: CITY.stalls,
+  streetStalls: CITY.streetStalls,
   hydrants: CITY.hydrants,
   hurdles: CITY.hurdles,
   bikes: CITY.bikes,

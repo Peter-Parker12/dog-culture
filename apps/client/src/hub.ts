@@ -13,6 +13,7 @@ import {
 } from '@dog/shared';
 import {
   benchGeometry,
+  streetStallGeometry,
   buildFountain,
   buildHurdle,
   buildStall,
@@ -385,6 +386,13 @@ export function buildHub(scene: THREE.Scene): HubHandle {
   instanced(world, lamp.post, vertexColorMaterial, pts(L.lamps));
   instanced(world, lamp.bulb, new THREE.MeshBasicMaterial({ color: 0xfff2c0 }), pts(L.lamps), false);
   instanced(world, benchGeometry(), vertexColorMaterial, pts(L.benches));
+  for (const v of [0, 1, 2]) instanced(world, streetStallGeometry(v), vertexColorMaterial, pts(L.streetStalls.filter((t) => t.variant === v)));
+  // Signboards hung under each parasol: Cà Phê, Bánh Mì, Hủ Tiếu.
+  const boardGeo = new THREE.BoxGeometry(1.3, 0.4, 0.05);
+  boardGeo.translate(0, 1.85, 0.8);
+  ['CÀ PHÊ', 'BÁNH MÌ', 'HỦ TIẾU'].forEach((text, v) => {
+    instanced(world, boardGeo, signMat(text, v === 0 ? 1 : v === 1 ? 4 : 2), pts(L.streetStalls.filter((t) => t.variant === v)));
+  });
   instanced(world, dumpsterGeometry(), vertexColorMaterial, pts(L.bins.filter((b) => b.variant === 0)));
   instanced(world, crateGeometry(), vertexColorMaterial, pts(L.bins.filter((b) => b.variant === 1), (p) => ({ rot: p.rot + rnd() * 0.4 })));
 

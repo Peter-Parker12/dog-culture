@@ -271,3 +271,56 @@ export function buildTunnel(): THREE.Mesh {
 }
 
 export { gravelTexture };
+
+/** Sai Gon pavement food, built facing +z (toward the street): 0 cafe, 1 banh mi cart, 2 hu tieu cart. */
+export function streetStallGeometry(variant: number): THREE.BufferGeometry {
+  const stool = (x: number, z: number, c: string) => [part(cyl(0.17, 0.2, 0.05, 8), c, [x, 0.3, z]), part(cyl(0.14, 0.17, 0.28, 8), c, [x, 0.14, z])];
+  const parasol = (c: string, c2: string, x = 0, z = 0.3) => [
+    part(cyl(0.03, 0.03, 2.2, 5), '#3a3a3a', [x, 1.1, z]),
+    part(cyl(0.05, 1.45, 0.4, 10), c, [x, 2.25, z]),
+    part(cyl(0.02, 0.06, 0.16, 5), c2, [x, 2.55, z]),
+  ];
+  const wheels = [-0.55, 0.55].map((x) => part(cyl(0.2, 0.2, 0.06, 10), '#222222', [x, 0.2, -0.05], [0, 0, Math.PI / 2]));
+  const parts: THREE.BufferGeometry[] = [];
+  if (variant === 0) {
+    // street cafe: low table, little plastic stools, a coffee-drip counter and a parasol
+    parts.push(
+      part(box(1.3, 0.9, 0.7), '#6b4a2f', [0, 0.45, -0.5]),
+      part(box(1.4, 0.06, 0.8), '#c9b48a', [0, 0.93, -0.5]),
+      part(cyl(0.12, 0.1, 0.22, 8), '#c8c8c8', [-0.3, 1.07, -0.5]),
+      part(cyl(0.12, 0.1, 0.22, 8), '#c8c8c8', [0.1, 1.07, -0.5]),
+      part(box(0.5, 0.05, 0.5), '#e9e4d6', [0.9, 0.42, 0.55]),
+      part(cyl(0.04, 0.05, 0.4, 6), '#555555', [0.9, 0.2, 0.55]),
+      part(box(0.5, 0.05, 0.5), '#e9e4d6', [-0.9, 0.42, 0.55]),
+      part(cyl(0.04, 0.05, 0.4, 6), '#555555', [-0.9, 0.2, 0.55]),
+      ...stool(0.9, 1.0, '#2f6fd0'), ...stool(0.6, 0.55, '#d6402f'), ...stool(-0.9, 1.0, '#d6402f'), ...stool(-0.6, 0.55, '#2f6fd0'),
+      ...parasol('#c9402f', '#f0d24a', 0, 0.2),
+    );
+  } else if (variant === 1) {
+    // banh mi cart: glass case of baguettes, red sign, yellow parasol
+    parts.push(
+      part(box(1.5, 0.8, 0.8), '#d7d2c4', [0, 0.6, 0]),
+      part(box(1.5, 0.6, 0.8), '#bfe3ee', [0, 1.3, 0]),
+      part(box(1.55, 0.05, 0.85), '#8a6a45', [0, 1.62, 0]),
+      ...[-0.5, -0.17, 0.17, 0.5].map((x) => part(box(0.22, 0.12, 0.5), '#d9a441', [x, 1.1, 0])),
+      part(box(1.3, 0.3, 0.05), '#c8321f', [0, 1.85, 0.4]),
+      ...wheels,
+      ...stool(-0.5, 0.9, '#2f6fd0'), ...stool(0.5, 0.9, '#d6402f'),
+      ...parasol('#f0c53a', '#c8321f', 0, 0.1),
+    );
+  } else {
+    // hu tieu cart: blue cart, big steaming pot, green parasol, stools
+    parts.push(
+      part(box(1.6, 0.8, 0.8), '#3f78c4', [0, 0.6, 0]),
+      part(box(1.65, 0.05, 0.85), '#9aa3ab', [0, 1.02, 0]),
+      part(cyl(0.3, 0.3, 0.4, 12), '#b8bec4', [-0.4, 1.25, 0]),
+      part(cyl(0.22, 0.22, 0.12, 10), '#e8dfc8', [-0.4, 1.5, 0]),
+      part(box(0.5, 0.18, 0.45), '#e6e0d4', [0.4, 1.12, 0]),
+      part(box(0.4, 0.4, 0.4), '#d8d8d8', [0.55, 0.2, -0.1]),
+      ...wheels,
+      ...stool(-0.8, 0.8, '#d6402f'), ...stool(0, 0.95, '#2f6fd0'), ...stool(0.8, 0.8, '#d6402f'), ...stool(-0.4, 1.4, '#2f6fd0'),
+      ...parasol('#3a9a58', '#e8e8e8', 0, 0.2),
+    );
+  }
+  return merge(parts);
+}

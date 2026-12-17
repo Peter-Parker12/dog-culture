@@ -12,7 +12,7 @@ import {
   type DistrictId,
   type Road,
 } from './geo';
-import type { BuildingDef, BuildingStyle, FenceSeg, FoodPiece, LandmarkKind, PlacedLandmark, PropPoint, Side } from './layoutTypes';
+import { frontOf, type BuildingDef, type BuildingStyle, type FenceSeg, type FoodPiece, type LandmarkKind, type PlacedLandmark, type PropPoint, type Side } from './layoutTypes';
 import type { AABB } from './movement';
 
 /**
@@ -233,11 +233,27 @@ export function generateCity(seed = 20260901): CityLayout {
   // ---------------------------------------------------------------- landmarks
   const kindOf = (k: string): LandmarkKind => k as LandmarkKind;
   for (const g of GEO_LANDMARKS) {
-    const lm: PlacedLandmark = { id: g.id, name: g.name, kind: kindOf(g.kind), x: g.x, z: g.z, hx: g.hx, hz: g.hz, height: g.height, tint: g.tint };
+    const lm: PlacedLandmark = { id: g.id, name: g.name, kind: kindOf(g.kind), x: g.x, z: g.z, hx: g.hx, hz: g.hz, rot: 0, height: g.height, tint: g.tint };
     if (g.hx > 0) {
+      // Turn the building to face the nearest street, like every other building.
+      const h0 = nearestRoad(g.x, g.z);
+      let rot = Math.atan2(-h0.tz, h0.tx);
+      if (Math.sin(rot) * (h0.px - g.x) + Math.cos(rot) * (h0.pz - g.z) < 0) rot += Math.PI;
+      const quarter = Math.round(rot / (Math.PI / 2)) * (Math.PI / 2);
+      if (Math.abs(rot - quarter) < 0.05) rot = quarter;
+      lm.rot = rot;
       const fits = (x: number, z: number) => {
-        const b = box(x, z, g.hx + 1.5, g.hz + 1.5, 0);
-        return clearOfRoads(b, 1.5, false) && !hash.hits(b, 2) && !reserved(b) && inBounds(b);
+        const o: Obb = { cx: x, cz: z, hw: g.hx + 1.5, hd: g.hz + 1.5, rot };
+        const bb = bboxOf(o, 0);
+        const a = axes(o);
+        for (const i of [-1, 0, 1]) {
+          for (const j of [-1, 0, 1]) {
+            const px = x + a.ux * o.hw * i + a.vx * o.hd * j;
+            const pz = z + a.uz * o.hw * i + a.vz * o.hd * j;
+            if (isWater(px, pz) || roadEdge(px, pz) < 1.5) return false;
+          }
+        }
+        return !hash.hits(bb, 2) && !reserved(bb) && inBounds(bb);
       };
       let done = false;
       for (let r = 0; r <= 40 && !done; r += 2) {
@@ -251,15 +267,14 @@ export function generateCity(seed = 20260901): CityLayout {
           }
         }
       }
-      hash.add(box(lm.x, lm.z, g.hx, g.hz, g.height));
-      // Keep a lane from the landmark to the nearest street free of buildings, so it can be reached on foot.
-      // The mission point is in front of the landmark (+z side).
-      const fx = lm.x, fz = lm.z + g.hz + 3;
-      const road = nearestRoad(fx, fz);
+      for (const sl of slicesOf({ cx: lm.x, cz: lm.z, hw: g.hx, hd: g.hz, rot }, g.height)) hash.add(sl);
+      // Keep a lane from the front door to the nearest street free of buildings, so it can be reached on foot.
+      const f = frontOf(lm);
+      const road = nearestRoad(f.x, f.z);
       if (road.road >= 0 && road.edge < 80) {
-        const dx = road.px - fx, dz = road.pz - fz;
+        const dx = road.px - f.x, dz = road.pz - f.z;
         const len = Math.hypot(dx, dz);
-        for (let t = 0; t < len; t += 3) RES.push({ x: fx + (dx / len) * t, z: fz + (dz / len) * t, r: 2.8 });
+        for (let t = 0; t < len; t += 3) RES.push({ x: f.x + (dx / len) * t, z: f.z + (dz / len) * t, r: 2.8 });
       }
     }
     L.landmarks.push(lm);

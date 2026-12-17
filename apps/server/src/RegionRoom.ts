@@ -53,13 +53,19 @@ import {
   type JoinOptions,
   type MoveInput,
   type PromotionResult,
+  HUMANS_NEAR_PLAYER,
+  HUMAN_SPAWN_MAX_M,
+  HUMAN_DESPAWN_M,
+  MAX_DYNAMIC_HUMANS,
+  pavementSpot,
+  type HumanRole,
 } from '@dog/shared';
 import { DogState, RegionState } from '@dog/shared/schema';
 import type { Actor, NpcActor, PlayerActor } from './actors';
 import { BARK_REACH_M, FRIEND_TALKS, FRIEND_XP, INTERACT_REACH_M, canStart, newRun, onBark, onBefriend, onDefeat, onInteract, pointsFor, targetRole, tickMission, tryPee, type MissionEvent } from './missionEngine';
 import { spawnVehicles, stepVehicle, VEHICLE_RADIUS, type VehicleActor } from './vehicles';
 import { onCounter } from './missionEngine';
-import { spawnAllHumans, stepHuman, syncHuman, type HumanActor } from './humans';
+import { createWalker, spawnAllHumans, stepHuman, syncHuman, type HumanActor } from './humans';
 import { createNpc, thinkNpc, type NpcSpec } from './npc';
 
 const MAX_QUEUE = 10;
@@ -241,6 +247,40 @@ export class RegionRoom extends Room<RegionState> {
 
   private actorById(id: string): Actor | undefined {
     return this.players.get(id) ?? this.npcs.get(id);
+  }
+
+  private crowdAt = 0;
+  /** Keep ~HUMANS_NEAR_PLAYER people walking around every player; drop them once everyone is far away. */
+  private manageCrowd(now: number) {
+    if (process.env.DOG_HUMANS === '0' || now < this.crowdAt) return;
+    this.crowdAt = now + 500;
+    const ps = [...this.players.values()];
+    const dyn = [...this.humans.values()].filter((h) => h.dynamic);
+    for (const h of dyn) {
+      if (!ps.some((p) => Math.hypot(p.move.x - h.x, p.move.z - h.z) < HUMAN_DESPAWN_M)) {
+        this.humans.delete(h.id);
+        this.state.dogs.delete(h.id);
+      }
+    }
+    let total = dyn.length;
+    const target = Number(process.env.DOG_CROWD ?? Math.round(HUMANS_NEAR_PLAYER * 1.1));
+    for (const p of ps) {
+      let near = 0;
+      for (const h of this.humans.values()) if (Math.hypot(p.move.x - h.x, p.move.z - h.z) < HUMAN_SPAWN_MAX_M) near++;
+      // Fill in bursts so people keep appearing around a player who is moving.
+      for (let k = 0; k < 60 && near < target && total < MAX_DYNAMIC_HUMANS; k++) {
+        const spot = pavementSpot(p.move.x, p.move.z, near < target / 2 ? 25 : 70, HUMAN_SPAWN_MAX_M, Math.random);
+        if (!spot) break;
+        const q = Math.random();
+        const role: HumanRole = q < 0.55 ? 'neighbor' : q < 0.67 ? 'tourist' : q < 0.79 ? 'student' : q < 0.9 ? 'driver' : 'vendor';
+        const h = createWalker(role, spot.path, spot.idx);
+        this.humans.set(h.id, h);
+        syncHuman(h);
+        this.state.dogs.set(h.id, h.dog);
+        near++;
+        total++;
+      }
+    }
   }
 
   private allActors(): Actor[] {
@@ -674,6 +714,7 @@ export class RegionRoom extends Room<RegionState> {
     for (const p of playerList) this.autoEat(p, now);
 
     // Humans: walk their loops
+    this.manageCrowd(now);
     const humanList = [...this.humans.values()];
     for (const h of humanList) {
       stepHuman(h, dt, now);

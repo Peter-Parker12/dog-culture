@@ -66,6 +66,14 @@ export interface PlacedLandmark {
   z: number;
   hx: number;
   hz: number;
+  /** Yaw of the footprint: local +z (the front, where the mission point is) faces the street. */
+  rot: number;
   height: number;
   tint: number;
 }
+
+/** Mission point 3 m in front of a landmark's front wall. */
+export const frontOf = (l: { x: number; z: number; hz: number; rot: number }) => ({
+  x: l.x + Math.sin(l.rot) * (l.hz + 3),
+  z: l.z + Math.cos(l.rot) * (l.hz + 3),
+});

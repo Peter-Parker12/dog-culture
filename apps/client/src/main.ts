@@ -212,8 +212,8 @@ interface Remote {
   status: string;
 }
 const remotes = new Map<string, Remote>();
-const VIEW_SPAWN_M = 150;
-const VIEW_DROP_M = 185;
+const VIEW_SPAWN_M = 130;
+const VIEW_DROP_M = 160;
 function makeView(id: string, r: Remote): DogView {
   const dog = { name: r.name, temperament: r.temperament, champion: r.champion, kind: r.kind };
   const view =

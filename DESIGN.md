@@ -692,7 +692,7 @@ Checks: `pnpm test` and `pnpm typecheck`. With a server running as `DOG_SHIELD_S
 
 ### Build status update: 100+ missions, crowds and traffic
 - **Mission catalog** (`packages/shared/src/missionCatalog.ts`): 118 generated missions on top of the 13 hand-written playable ones, all different in place, count, role, breed or time limit. Categories: Explore (16 districts), Races (10 timed 3-stop city dashes), Social (18), Tailing (6), Deliveries (20), Combat (19: by size, temperament, breed), Hydrants (8), Fitness (14: distance, sprint, jumps, bites), Nature (8). Press **M**; the board has category tabs, search and ✓ for missions completed this session (not persisted across sessions yet).
-- **Crowds:** 45 pedestrians, hard cap `MAX_HUMANS_PER_AREA = 50` (env `DOG_HUMAN_COUNT` lowers it).
+- **Crowds:** about 200 people around each player, spawned and removed dynamically (see "Crowd around the player" at the end).
 - **Traffic:** 24 cars loop along the four outer roads (cap `MAX_VEHICLES_PER_AREA = 30`). A car hit costs 10% HP and knocks the dog out of the lane; the safe zone, jumping and 1.5 s per-car cooldown protect players. Plaza roads stay car-free.
 - **Trash cans and food:** ~28 trash cans (sidewalks plus four by the plaza), each with 2-3 food scraps around it (burger, bone, pizza, fish; green dots on the minimap). Press **F** within 2.2 m of a scrap to eat it: +12% max HP and +30% of the stamina pool. It is refused when you are already full. Each scrap respawns after 90 s. Car hits now cost 10% max HP.
 
@@ -704,7 +704,7 @@ Checks: `pnpm test` and `pnpm typecheck`. With a server running as `DOG_SHIELD_S
 
 ## People outside the city
 
-Each area has its own cap of 50 people (`MAX_HUMANS_PER_AREA`, checked per zone via `humanZoneOf`). About 112 humans in total: city 45, suburbs 24 (neighbors strolling the street round each block), forest 28 (trekkers on the three trails, tourists near Paw Creek, campers circling the campsite fire) and countryside 14 (farmers in each farmyard, trekkers on the dirt roads).
+People are capped per player (about 200 within 150 m) and globally (`MAX_DYNAMIC_HUMANS`), not per area.
 New roles `camper`, `trekker`, `farmer` have their own outfits and appear in greeting/bark missions (Campfire Buddies, Trail Friend, Farm Visit, etc.). Routes live in `missionWorld.ts` (`HUMAN_ROUTES`, `ROUTE_ZONE`).
 
 ## Sài Gòn makeover (city = Ho Chi Minh City, District 1)
@@ -738,7 +738,13 @@ Pressing K near a person always counts as a talk, whatever mission is active. Th
 
 - Loading screen (`#loading`) paints first; `main.ts` is imported after a frame, shaders are precompiled, and the screen lifts once the room is joined.
 - The server compresses text assets (brotli/gzip, cached in memory): the game bundle is ~178 KB over the wire instead of 750 KB.
-- Remote people, cars and dogs only get meshes within 150 m of the player (dropped beyond 185 m); everything else is just a position. Human meshes share geometry, materials and label textures.
+- Remote people, cars and dogs only get meshes within 130 m of the player (dropped beyond 160 m); everything else is just a position. Human meshes share geometry, materials and label textures.
 - Static city detail (doors, awnings, signs) and all building walls are merged per material; outskirts ground, roads and junctions are merged too.
 - The minimap only draws dots within 120 m.
-- Still missing: server-side interest management (every client receives every entity).
+- Still missing: server-side interest management (every client receives every entity). People are now only created near players, which keeps the entity count down.
+
+## Crowd around the player
+
+- People are no longer pre-placed in every district. A handful of persistent characters (mailman, thief, stick owner, vendors, plaza tourists, landmark crowds of monks, tourists, students and drivers) are spawned at start. Everyone else is a passer-by created around each player.
+- `RegionRoom.manageCrowd` runs twice a second. For each player it counts people within `HUMAN_SPAWN_MAX_M` (150 m); below `HUMANS_NEAR_PLAYER` (200, with a 10% margin) it spawns walkers on pavement 25-150 m away (`pavementSpot` in `missionWorld.ts`, over `WALK_PATHS`, the pavement walk along every street). Mix: neighbors 55%, tourists 12%, students 12%, drivers 11%, vendors 10%.
+- Passers-by further than `HUMAN_DESPAWN_M` (210 m) from every player are removed, so far districts hold no people and the entity count follows the number of players. Global cap `MAX_DYNAMIC_HUMANS` (800). `DOG_CROWD` overrides the per-player target; `DOG_HUMANS=0` turns people off.

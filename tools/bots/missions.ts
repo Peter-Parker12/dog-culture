@@ -122,9 +122,10 @@ room.onMessage('mission_update', (m) => updates.push(m));
 await sleep(600);
 const dogs = () => [...(room.state as any).dogs.values()] as any[];
 const humans = () => dogs().filter((d) => d.kind === 'human');
-const area = new Map<string, number>();
-for (const h of humans()) area.set(districtAt(h.x, h.z), (area.get(districtAt(h.x, h.z)) ?? 0) + 1);
-check('every district has people and none exceeds the 50 cap', ['d1', 'd3', 'binh_thanh', 'd2', 'riverside'].every((d) => (area.get(d) ?? 0) >= 8 && (area.get(d) ?? 0) <= 50), JSON.stringify([...area]));
+await sleep(2500); // the crowd fills in at 2 bursts a second
+const me = (room.state as any).dogs.get(room.sessionId);
+const nearMe = humans().filter((h) => Math.hypot(h.x - me.x, h.z - me.z) < 150);
+check('about 200 people walk around the player', nearMe.length >= 200, `${nearMe.length} within 150 m (${humans().length} total)`);
 const cars = () => dogs().filter((d) => d.kind === 'vehicle');
 const vArea = new Map<string, number>();
 for (const c of cars()) vArea.set(districtAt(c.x, c.z), (vArea.get(districtAt(c.x, c.z)) ?? 0) + 1);
@@ -134,10 +135,10 @@ const roles = new Set(humans().map((h) => h.temperament));
 check('all human roles present', ['mailman', 'thief', 'tourist', 'vendor', 'owner', 'neighbor', 'monk', 'student', 'driver'].every((r) => roles.has(r)), [...roles].join(','));
 const snap = new Map(humans().map((h) => [h.id, { x: h.x, z: h.z }]));
 await sleep(4000);
-const moved = humans().filter((h) => Math.hypot(h.x - snap.get(h.id)!.x, h.z - snap.get(h.id)!.z) > 0.5).length;
+const moved = humans().filter((h) => snap.has(h.id) && Math.hypot(h.x - snap.get(h.id)!.x, h.z - snap.get(h.id)!.z) > 0.5).length;
 const carsMoved = cars().filter((c) => Math.hypot(c.x - carSnap.get(c.id)!.x, c.z - carSnap.get(c.id)!.z) > 10).length;
 check('cars are driving', carsMoved >= 60, `${carsMoved} moved >10 m in 4 s`);
-check('humans walk around', moved >= 25, `${moved} moved in 4 s`);
+check('humans walk around', moved >= 60, `${moved} moved in 4 s`);
 check('join starts the hydrant mission', updates.at(-1)?.missionId === 'mark_territory');
 // ---- eating: sprint to the nearest food piece near the plaza, then press F
 {
@@ -159,7 +160,7 @@ check('join starts the hydrant mission', updates.at(-1)?.missionId === 'mark_ter
     await sleep(600); // walking up is enough: no button
     const ate = notices.some((t) => /Yum/.test(t));
     const full = notices.some((t) => /full/.test(t));
-    check('walking up to food eats it (or says you are full)', ate || full, notices.at(-1) ?? 'no notice');
+    check('walking up to food eats it (or says you are full)', ate || full, `${notices.at(-1) ?? 'no notice'} me=${me().x.toFixed(1)},${me().z.toFixed(1)} food=${food.x.toFixed(1)},${food.z.toFixed(1)} hp=${me().hp}`);
     if (ate) {
       check('eating restores stamina', notices.some((t) => /\+\d+ stamina/.test(t)), notices.at(-1) ?? '');
       check('eaten food is broadcast', !!eatenMsg && (eatenMsg as string[]).includes(food.id));

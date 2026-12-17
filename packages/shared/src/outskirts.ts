@@ -23,6 +23,7 @@ export interface Landmark {
   z: number;
   hx: number;
   hz: number;
+  rot: number;
   district: DistrictId;
 }
 export interface DistrictLandmark {
@@ -34,6 +35,7 @@ export interface DistrictLandmark {
   z: number;
   hx: number;
   hz: number;
+  rot: number;
   height: number;
   tint: number;
 }
@@ -49,8 +51,8 @@ const others = CITY.landmarks.filter((l) => !hubIds.has(l.id));
 export const WORLD_LAYOUT: OutskirtsLayout = {
   districtLandmarks: others
     .filter((l) => l.kind !== 'none')
-    .map((l) => ({ id: l.id, name: l.name, kind: l.kind, district: districtAt(l.x, l.z), x: l.x, z: l.z, hx: l.hx, hz: l.hz, height: l.height, tint: l.tint })),
-  landmarks: others.map((l) => ({ id: l.id, name: l.name, x: l.x, z: l.z, hx: l.hx, hz: l.hz, district: districtAt(l.x, l.z) })),
+    .map((l) => ({ id: l.id, name: l.name, kind: l.kind, district: districtAt(l.x, l.z), x: l.x, z: l.z, hx: l.hx, hz: l.hz, rot: l.rot, height: l.height, tint: l.tint })),
+  landmarks: others.map((l) => ({ id: l.id, name: l.name, x: l.x, z: l.z, hx: l.hx, hz: l.hz, rot: l.rot, district: districtAt(l.x, l.z) })),
 };
 
 /** Name of the area a position is in (for the "entering ..." banner). */

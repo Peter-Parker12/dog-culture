@@ -1,5 +1,5 @@
 import { Client, type Room } from 'colyseus.js';
-import { HUB_POLES, INPUT_DT, PROTOCOL_VERSION, getBreed, runSpeed } from '@dog/shared';
+import { HUB_POLES, INPUT_DT, PROTOCOL_VERSION, WORLD_GRID, WORLD_OBSTACLES, getBreed, runSpeed } from '@dog/shared';
 
 /**
  * Run against a server started with: DOG_SHIELD_SECONDS=0 DOG_NPC_COUNT=0
@@ -42,7 +42,54 @@ async function walk(b: Bot, seconds: number, hz: number, dt: number, moveZ = 1, 
     await sleep(1000 / hz);
   }
 }
+const blockedAt = (x: number, z: number) => {
+  const g = WORLD_GRID;
+  const cx = Math.floor((x - g.minX) / g.cell);
+  const cz = Math.floor((z - g.minZ) / g.cell);
+  if (cx < 0 || cz < 0 || cx >= g.cols || cz >= g.rows) return true;
+  for (const i of g.cells[cz * g.cols + cx]) {
+    const o = WORLD_OBSTACLES[i];
+    if (o.height > 1.18 && x > o.minX - 0.6 && x < o.maxX + 0.6 && z > o.minZ - 0.6 && z < o.maxZ + 0.6) return true;
+  }
+  return false;
+};
+/** Breadth-first path on a 1.5 m grid around the route, so bots walk round buildings. */
+function plan(x0: number, z0: number, x1: number, z1: number): { x: number; z: number }[] {
+  const C = 1.5;
+  const pad = 80;
+  const ox = Math.min(x0, x1) - pad, oz = Math.min(z0, z1) - pad;
+  const cols = Math.ceil((Math.abs(x1 - x0) + 2 * pad) / C), rows = Math.ceil((Math.abs(z1 - z0) + 2 * pad) / C);
+  const idx = (x: number, z: number) => Math.floor((z - oz) / C) * cols + Math.floor((x - ox) / C);
+  const prev = new Int32Array(cols * rows).fill(-2);
+  const start = idx(x0, z0), goal = idx(x1, z1);
+  prev[start] = -1;
+  const q = [start];
+  for (let h = 0; h < q.length && prev[goal] === -2; h++) {
+    const c = q[h];
+    const cx = c % cols, cz = Math.floor(c / cols);
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+      const nx = cx + dx, nz = cz + dz;
+      if (nx < 0 || nz < 0 || nx >= cols || nz >= rows) continue;
+      const n = nz * cols + nx;
+      if (prev[n] !== -2) continue;
+      if (n !== goal && blockedAt(ox + (nx + 0.5) * C, oz + (nz + 0.5) * C)) continue;
+      prev[n] = c;
+      q.push(n);
+    }
+  }
+  if (prev[goal] === -2) return [{ x: x1, z: z1 }];
+  const path: { x: number; z: number }[] = [];
+  for (let c = goal; c !== -1; c = prev[c]) path.push({ x: ox + ((c % cols) + 0.5) * C, z: oz + (Math.floor(c / cols) + 0.5) * C });
+  path.reverse();
+  return path.filter((_, i) => i % 3 === 2 || i === path.length - 1);
+}
 async function goTo(b: Bot, x: number, z: number, stopAt = 1.0, sprint = true) {
+  const d0 = me(b);
+  const path = plan(d0.x, d0.z, x, z);
+  for (let i = 0; i < path.length - 1; i++) await steerTo(b, path[i].x, path[i].z, 1.6, sprint);
+  return steerTo(b, x, z, stopAt, sprint);
+}
+async function steerTo(b: Bot, x: number, z: number, stopAt = 1.0, sprint = true) {
   // Steers straight at the target. When progress stalls (building corner, fence, tree) it hops and strafes.
   let best = Infinity;
   let stalled = 0;

@@ -48,7 +48,11 @@ export const NPC_LEASH_M = 60;
 
 // ---- Population caps (per area / region) ----
 /** Maximum human NPCs in one area. */
-export const MAX_HUMANS_PER_AREA = 50;
+/** People are spawned around each player and removed when everyone is far away. */
+export const HUMANS_NEAR_PLAYER = 200;
+export const HUMAN_SPAWN_MAX_M = 150;
+export const HUMAN_DESPAWN_M = 210;
+export const MAX_DYNAMIC_HUMANS = 800;
 /** Maximum moving vehicles in one area. */
 export const MAX_VEHICLES_PER_AREA = 30;
 

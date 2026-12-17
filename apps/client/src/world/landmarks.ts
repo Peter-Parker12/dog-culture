@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { HUB_LANDMARKS, WORLD_LAYOUT, type HubLandmark } from '@dog/shared';
 
 interface Fp {
+  rot?: number;
   hx: number;
   hz: number;
   height: number;
@@ -225,6 +226,7 @@ export function buildLandmarks(parent: THREE.Object3D) {
   for (const l of HUB_LANDMARKS) {
     const g = new THREE.Group();
     g.position.set(l.x, 0, l.z);
+    g.rotation.y = l.rot;
     if (l.id === 'ben_thanh') benThanh(g, l);
     else if (l.id === 'cathedral') cathedral(g, l);
     else if (l.id === 'bitexco') bitexco(g, l);
@@ -396,6 +398,7 @@ export function buildDistrictLandmarks(parent: THREE.Object3D) {
     if (!fn) continue;
     const g = new THREE.Group();
     g.position.set(l.x, 0, l.z);
+    g.rotation.y = l.rot;
     fn(g, l);
     parent.add(g);
   }

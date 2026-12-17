@@ -1,4 +1,4 @@
-import { HUMAN_LABEL, HUMAN_ROUTES, HUMAN_SPECS, type HumanRole, type HumanSpec } from '@dog/shared';
+import { HUMAN_LABEL, HUMAN_ROUTES, HUMAN_SPECS, WALK_PATHS, type HumanRole, type HumanSpec } from '@dog/shared';
 import { DogState } from '@dog/shared/schema';
 
 /**
@@ -21,6 +21,8 @@ export interface HumanActor {
   pauseUntil: number;
   /** Set while reacting to a dog (greeting/barking): stops and faces it. */
   reactUntil: number;
+  /** Passer-by spawned around a player; removed when everyone is far away. */
+  dynamic?: boolean;
 }
 
 let counter = 0;
@@ -55,6 +57,30 @@ export function createHuman(spec: HumanSpec): HumanActor {
     dir,
     pauseUntil: 0,
     reactUntil: 0,
+  };
+}
+
+/** A passer-by on pavement path `pathIdx`, starting at vertex `idx`. */
+export function createWalker(role: HumanRole, pathIdx: number, idx: number): HumanActor {
+  const pts = WALK_PATHS[pathIdx];
+  const route = [...pts, ...pts.slice(1, -1).reverse()];
+  const dir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
+  const id = `human-${++counter}`;
+  const dog = new DogState();
+  dog.id = id;
+  dog.kind = 'human';
+  dog.name = HUMAN_LABEL[role];
+  dog.breedId = 'human';
+  dog.temperament = role;
+  dog.hp = dog.maxHp = 1;
+  const a = route[idx];
+  return {
+    id, role, dog, x: a.x, z: a.z, yaw: 0,
+    speed: (role === 'monk' ? 0.8 : role === 'vendor' ? 0.9 : 1.2) * (0.8 + Math.random() * 0.4),
+    idle: role === 'tourist' ? 0.4 : 0.2,
+    route,
+    next: (idx + dir + route.length) % route.length,
+    dir, pauseUntil: 0, reactUntil: 0, dynamic: true,
   };
 }
 

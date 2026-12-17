@@ -1,5 +1,6 @@
 import { BREEDS } from './breeds';
 import { ROADS } from './geo';
+import { frontOf } from './layoutTypes';
 import { HUB_LANDMARKS, HUB_POLES } from './hubLayout';
 import type { MissionDef, Objective } from './mission';
 import type { MissionSpec } from './missionSpecs';
@@ -101,7 +102,7 @@ for (const p of blockPts) {
 
 // ---- 1a. Saigon landmarks (6)
 for (const l of HUB_LANDMARKS) {
-  const p = { id: `lm_${l.id}`, ...clearPoint(l.x, l.z + l.hz + 3, 1.2) };
+  const p = { id: `lm_${l.id}`, ...clearPoint(frontOf(l).x, frontOf(l).z, 1.2) };
   const d = dist(p, { x: 0, z: 0 });
   add(
     `x_landmark_${l.id}`,
@@ -121,7 +122,7 @@ for (const l of WORLD_LAYOUT.landmarks) {
     `Journey to ${l.name}`,
     'Explore',
     25 + Math.round(d / 4),
-    { kind: 'visit', points: [{ id: l.id, ...clearPoint(l.x, l.z + l.hz + 3, 1.2) }], ordered: false, radius: 4.5, text: `Travel to ${l.name} (gold beacon). It is ${Math.round(d)} m from the plaza: follow the roads and cross the bridges.` },
+    { kind: 'visit', points: [{ id: l.id, ...clearPoint(frontOf(l).x, frontOf(l).z, 1.2) }], ordered: false, radius: 4.5, text: `Travel to ${l.name} (gold beacon). It is ${Math.round(d)} m from the plaza: follow the roads and cross the bridges.` },
     O.visit(l.id),
   );
 }
@@ -130,7 +131,7 @@ for (const l of WORLD_LAYOUT.landmarks) {
 for (const [dId, label] of [['d3', 'District 3'], ['binh_thanh', 'Bình Thạnh'], ['d2', 'District 2 / Thủ Đức'], ['riverside', 'the Saigon Riverside']] as const) {
   const pts = WORLD_LAYOUT.districtLandmarks
     .filter((l) => l.district === dId)
-    .map((l) => ({ id: l.id, name: l.name, ...clearPoint(l.x, l.z + l.hz + 3, 1.2) }))
+    .map((l) => ({ id: l.id, name: l.name, ...clearPoint(frontOf(l).x, frontOf(l).z, 1.2) }))
     .slice(0, 5);
   if (pts.length < 2) continue;
   add(

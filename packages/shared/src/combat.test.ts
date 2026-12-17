@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HUB_LANDMARKS, humanZoneOf, ALL_MISSIONS, GENERATED_MISSIONS, MAX_HUMANS_PER_AREA, MAX_VEHICLES_PER_AREA, VEHICLE_SPECS, BREEDS, HUB_POLES as POLES_, MISSIONS, MISSION_SPECS, HUMAN_ROUTES, HUMAN_SPECS, RACE_CHECKPOINTS, WATER_BOWLS, MUD_PATCHES, STICK_SPOT, NOTE_SPOT, FAR_DISTRICT, combatXpFor, getMission, inBiteArc, isInSafeZone, xpAfterDefeat } from './index';
+import { HUB_LANDMARKS, humanZoneOf, ALL_MISSIONS, GENERATED_MISSIONS, HUMANS_NEAR_PLAYER, MAX_DYNAMIC_HUMANS, WALK_PATHS, pavementSpot, MAX_VEHICLES_PER_AREA, VEHICLE_SPECS, BREEDS, HUB_POLES as POLES_, MISSIONS, MISSION_SPECS, HUMAN_ROUTES, HUMAN_SPECS, RACE_CHECKPOINTS, WATER_BOWLS, MUD_PATCHES, STICK_SPOT, NOTE_SPOT, FAR_DISTRICT, combatXpFor, getMission, inBiteArc, isInSafeZone, xpAfterDefeat } from './index';
 
 describe('bite arc', () => {
   const a = { x: 0, y: 0, z: 0, yaw: 0 }; // faces +z
@@ -134,7 +134,7 @@ describe('human NPCs and mission locations', () => {
     for (const r of HUMAN_ROUTES) for (const p of r) expect(p.x > MAP_BOUNDS.minX && p.x < MAP_BOUNDS.maxX && p.z > MAP_BOUNDS.minZ && p.z < MAP_BOUNDS.maxZ).toBe(true);
     for (const h of HUMAN_SPECS) expect(HUMAN_ROUTES[h.route % HUMAN_ROUTES.length]).toBeDefined();
     const roles = new Set(HUMAN_SPECS.map((h) => h.role));
-    for (const r of ['mailman', 'thief', 'tourist', 'vendor', 'owner', 'neighbor']) expect(roles.has(r as any)).toBe(true);
+    for (const r of ['mailman', 'thief', 'tourist', 'vendor', 'owner']) expect(roles.has(r as any)).toBe(true);
   });
 });
 
@@ -166,10 +166,18 @@ describe('mission catalog and population caps', () => {
   it('respects the population caps', () => {
     const perZone = new Map<string, number>();
     for (const h of HUMAN_SPECS) perZone.set(humanZoneOf(h), (perZone.get(humanZoneOf(h)) ?? 0) + 1);
-    for (const [z, n] of perZone) expect(n, z).toBeLessThanOrEqual(MAX_HUMANS_PER_AREA);
-    expect([...perZone.keys()].sort()).toEqual(['binh_thanh', 'd1', 'd2', 'd3', 'riverside']);
-    for (const z of ['binh_thanh', 'd2', 'd3']) expect(perZone.get(z)!, z).toBeGreaterThanOrEqual(15);
-    expect(HUMAN_SPECS.length).toBeGreaterThanOrEqual(90);
+    expect(HUMANS_NEAR_PLAYER).toBeGreaterThanOrEqual(200);
+    expect(HUMAN_SPECS.length).toBeLessThan(MAX_DYNAMIC_HUMANS);
+    expect(perZone.get('d1')!).toBeGreaterThanOrEqual(8);
+    // Pavements exist all round the spawn so passers-by can always be placed 25-150 m from the player.
+    expect(WALK_PATHS.length).toBeGreaterThan(100);
+    let r = 1;
+    const rnd = () => ((r = (r * 1664525 + 1013904223) >>> 0) / 4294967296);
+    for (const [x, z] of [[0, 0], [300, -200], [-200, 100], [700, -600]]) {
+      let hits = 0;
+      for (let i = 0; i < 200; i++) if (pavementSpot(x, z, 25, 150, rnd)) hits++;
+      expect(hits, `${x},${z}`).toBe(200);
+    }
     const veh = new Map<string, number>();
     for (const v of VEHICLE_SPECS) veh.set(v.area, (veh.get(v.area) ?? 0) + 1);
     for (const [a, n] of veh) expect(Math.min(n, MAX_VEHICLES_PER_AREA), a).toBeLessThanOrEqual(MAX_VEHICLES_PER_AREA);
@@ -190,7 +198,7 @@ describe('trash cans and food', () => {
   });
 });
 
-import { WORLD_BOUNDS, WORLD_GRID, WORLD_LAYOUT, WORLD_OBSTACLES, clearPoint, districtAt } from './index';
+import { WORLD_BOUNDS, WORLD_GRID, WORLD_LAYOUT, WORLD_OBSTACLES, clearPoint, districtAt, frontOf } from './index';
 
 describe('the map: districts 1, 3, Bình Thạnh, Thủ Thiêm, the river and the canals', () => {
   const CELL = 2;
@@ -233,14 +241,14 @@ describe('the map: districts 1, 3, Bình Thạnh, Thủ Thiêm, the river and th
     expect(WORLD_LAYOUT.landmarks.length).toBeGreaterThanOrEqual(20);
     const bad: string[] = [];
     for (const l of WORLD_LAYOUT.landmarks) {
-      const p = clearPoint(l.x, l.z + l.hz + 3, 1.2);
+      const p = clearPoint(frontOf(l).x, frontOf(l).z, 1.2);
       if (!reach(p.x, p.z)) bad.push(`${l.id} (${p.x.toFixed(0)},${p.z.toFixed(0)})`);
     }
     expect(bad).toEqual([]);
   });
   it('every Saigon landmark has a reachable front door', () => {
     for (const l of HUB_LANDMARKS) {
-      const p = clearPoint(l.x, l.z + l.hz + 3, 1.2);
+      const p = clearPoint(frontOf(l).x, frontOf(l).z, 1.2);
       expect(reach(p.x, p.z), `${l.id} front unreachable`).toBe(true);
     }
   });

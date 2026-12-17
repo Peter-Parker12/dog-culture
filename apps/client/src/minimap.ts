@@ -51,8 +51,14 @@ base.height = Math.ceil(MAP_H * BASE_PPM);
   b.fillStyle = '#7fa8c4';
   for (const r of WATER_RECTS) b.fillRect(r.minX, r.minZ, r.maxX - r.minX, r.maxZ - r.minZ);
   b.fillStyle = '#e8b04a';
-  for (const l of HUB_LAYOUT.landmarks) b.fillRect(l.x - l.hx, l.z - l.hz, l.hx * 2, l.hz * 2);
-  for (const l of WORLD_LAYOUT.districtLandmarks) if (l.hx > 0) b.fillRect(l.x - l.hx, l.z - l.hz, l.hx * 2, l.hz * 2);
+  for (const l of [...HUB_LAYOUT.landmarks, ...WORLD_LAYOUT.districtLandmarks]) {
+    if (l.hx <= 0) continue;
+    b.save();
+    b.translate(l.x, l.z);
+    b.rotate(-l.rot);
+    b.fillRect(-l.hx, -l.hz, l.hx * 2, l.hz * 2);
+    b.restore();
+  }
   b.fillStyle = '#2f6b45';
   for (const c of HUB_LAYOUT.trashCans) b.fillRect(c.x - 1.1, c.z - 1.1, 2.2, 2.2);
   b.fillStyle = '#6ab0e0';

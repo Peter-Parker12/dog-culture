@@ -1,5 +1,4 @@
 import { sampleAlong } from './city';
-import { MAX_HUMANS_PER_AREA } from './constants';
 import { ROADS, districtAt, inMap, type DistrictId, type Road } from './geo';
 import { HUB_LAYOUT, HUB_LANDMARKS, FOUNTAIN } from './hubLayout';
 import type { AABB } from './movement';
@@ -67,6 +66,33 @@ export const ROUTE_ZONE: HumanZone[] = [];
 export const HUMAN_SPECS: HumanSpec[] = [];
 
 const SPAWN_AT = { x: 0, z: 0 };
+
+/** Pavement walks along every street (about 9 m between points). */
+export const WALK_PATHS: { x: number; z: number }[][] = [];
+const WALK_CELL = 48;
+const WALK_CELLS = new Map<number, number[]>();
+const walkKey = (x: number, z: number) => (Math.floor(x / WALK_CELL) + 4096) * 8192 + (Math.floor(z / WALK_CELL) + 4096);
+
+/** A random pavement point between rMin and rMax metres from (x, z), with the path it lies on. */
+export function pavementSpot(x: number, z: number, rMin: number, rMax: number, rnd: () => number): { path: number; idx: number; x: number; z: number } | null {
+  const pool: number[] = [];
+  for (let cz = Math.floor((z - rMax) / WALK_CELL); cz <= Math.floor((z + rMax) / WALK_CELL); cz++) {
+    for (let cx = Math.floor((x - rMax) / WALK_CELL); cx <= Math.floor((x + rMax) / WALK_CELL); cx++) {
+      const l = WALK_CELLS.get((cx + 4096) * 8192 + (cz + 4096));
+      if (!l) continue;
+      for (const code of l) {
+        const q = WALK_PATHS[Math.floor(code / 256)][code % 256];
+        const d = Math.hypot(q.x - x, q.z - z);
+        if (d >= rMin && d <= rMax) pool.push(code);
+      }
+    }
+  }
+  if (!pool.length) return null;
+  const code = pool[Math.floor(rnd() * pool.length)];
+  const path = Math.floor(code / 256);
+  const idx = code % 256;
+  return { path, idx, x: WALK_PATHS[path][idx].x, z: WALK_PATHS[path][idx].z };
+}
 const dist2 = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
 
 /** Pavement walk along one side of a street, cut to the longest stretch inside one district. */
@@ -116,6 +142,12 @@ const rectLoop = (x0: number, x1: number, z0: number, z1: number) => [{ x: x0, z
     if (!w) continue;
     (cands[w.zone] ??= []).push({ pts: w.pts, mid: w.pts[Math.floor(w.pts.length / 2)] });
   }
+  // Every pavement walk, indexed by vertex: the server spawns passers-by on these around each player.
+  for (const zone of Object.keys(cands)) for (const c of cands[zone]) WALK_PATHS.push(c.pts);
+  WALK_PATHS.forEach((pts, pi) => pts.forEach((q, vi) => {
+    const k = walkKey(q.x, q.z);
+    (WALK_CELLS.get(k) ?? WALK_CELLS.set(k, []).get(k)!).push(pi * 256 + vi);
+  }));
   const PER_ZONE = 15;
   const anchor = (zone: string) => {
     if (zone === 'd1') return SPAWN_AT;
@@ -123,7 +155,6 @@ const rectLoop = (x0: number, x1: number, z0: number, z1: number) => [{ x: x0, z
     const n = Math.max(1, c.length);
     return { x: c.reduce((a, q) => a + q.mid.x, 0) / n, z: c.reduce((a, q) => a + q.mid.z, 0) / n };
   };
-  const perZone: Record<string, number> = {};
   const zoneRoutes: Record<string, number[]> = {};
   for (const zone of ['d1', 'd3', 'binh_thanh', 'd2', 'riverside'] as const) {
     const pool = [...(cands[zone] ?? [])].sort((a, b) => dist2(a.mid, anchor(zone)) - dist2(b.mid, anchor(zone)));
@@ -152,18 +183,6 @@ const rectLoop = (x0: number, x1: number, z0: number, z1: number) => [{ x: x0, z
     for (let k = 0; k < 4; k++) person('tourist', tp[k % tp.length], 1.2, 0.4, k, 4, 'Tourist');
   }
 
-  // Everyone else: ordinary people, with students and xe om drivers sprinkled in.
-  for (const zone of ['d1', 'd3', 'binh_thanh', 'd2', 'riverside'] as const) {
-    const routes = zoneRoutes[zone] ?? [];
-    let n = HUMAN_SPECS.filter((h) => ROUTE_ZONE[h.route] === zone).length;
-    for (let k = 0; n < 34 && routes.length; k++) {
-      const role: HumanRole = rnd() < 0.12 ? 'tourist' : rnd() < 0.2 ? 'driver' : rnd() < 0.2 ? 'student' : 'neighbor';
-      person(role, routes[k % routes.length], role === 'driver' ? 1.6 : 1.3, 0.2 + rnd() * 0.3, k, 40);
-      n++;
-    }
-    perZone[zone] = n;
-  }
-
   // Landmark crowds: monks round the pagodas, tourists at museums, markets and churches, students and drivers about.
   for (const l of WORLD_LAYOUT.districtLandmarks) {
     const who: HumanRole[] =
@@ -172,17 +191,10 @@ const rectLoop = (x0: number, x1: number, z0: number, z1: number) => [{ x: x0, z
       l.kind === 'market' ? ['vendor', 'tourist', 'driver'] :
       l.kind === 'wharf' || l.kind === 'gate' ? ['tourist', 'driver'] : [];
     if (!who.length) continue;
-    if ((perZone[l.district] ?? 0) + who.length > MAX_HUMANS_PER_AREA - 2) continue;
-    const route = addRoute(l.district, rectLoop(l.x - l.hx - 4.5, l.x + l.hx + 4.5, l.z - l.hz - 4.5, l.z + l.hz + 4.5));
+    const ex = Math.abs(Math.cos(l.rot)) * l.hx + Math.abs(Math.sin(l.rot)) * l.hz;
+    const ez = Math.abs(Math.sin(l.rot)) * l.hx + Math.abs(Math.cos(l.rot)) * l.hz;
+    const route = addRoute(l.district, rectLoop(l.x - ex - 4.5, l.x + ex + 4.5, l.z - ez - 4.5, l.z + ez + 4.5));
     who.forEach((role, k) => person(role, route, role === 'monk' ? 0.8 : 1.1, role === 'monk' ? 0.6 : 0.4, k, who.length));
-    perZone[l.district] = (perZone[l.district] ?? 0) + who.length;
-  }
-  for (const zone of ['d1', 'd3', 'binh_thanh', 'd2', 'riverside'] as const) {
-    let seen = 0;
-    for (let i = HUMAN_SPECS.length - 1; i >= 0; i--) {
-      if (ROUTE_ZONE[HUMAN_SPECS[i].route] !== zone) continue;
-      if (++seen > MAX_HUMANS_PER_AREA) HUMAN_SPECS.splice(i, 1);
-    }
   }
 }
 /** Which area a spawn belongs to (the cap applies per area). */

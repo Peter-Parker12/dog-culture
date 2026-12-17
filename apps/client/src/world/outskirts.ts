@@ -162,7 +162,7 @@ function ribbons(roads: Road[], yOf: (i: number) => number, grow = 0, tile = 0):
     }
     for (let i = 0; i + 1 < pts.length; i++) {
       const k = base + i * 2;
-      idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+      idx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3); // counter-clockwise seen from above
     }
   });
   if (!idx.length) return null;
@@ -183,7 +183,7 @@ export function buildCityGround(ctx: OutskirtsCtx): OutskirtsHandle {
   const d = MAP_BOUNDS.maxZ - MAP_BOUNDS.minZ + 80;
   {
     const t = ctx.repeated(concreteTexture, w / 4, d / 4);
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({ map: t, roughness: 1, color: 0xa89f8c }));
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({ map: t, roughness: 1, color: 0xc4bcaa }));
     m.rotation.x = -Math.PI / 2;
     m.position.set((MAP_BOUNDS.minX + MAP_BOUNDS.maxX) / 2, -0.03, (MAP_BOUNDS.minZ + MAP_BOUNDS.maxZ) / 2);
     m.receiveShadow = true;

@@ -1,0 +1,60 @@
+import type { Client } from '@colyseus/core';
+import type { DominanceLogEntry, MoveInput, MoveState, PlayerProgress } from '@dog/shared';
+import type { DogState } from '@dog/shared/schema';
+import type { MissionRun } from './missionEngine';
+
+export interface Actor {
+  id: string;
+  kind: 'player' | 'npc';
+  dog: DogState;
+  move: MoveState;
+  /** Damage multiplier (champions, individual variation). */
+  dmgMult: number;
+  attackReadyAt: number;
+  /** When the current bite lands (0 = none pending). */
+  pendingBiteAt: number;
+  animUntil: number;
+  invulnUntil: number;
+  downedUntil: number;
+  lastDamagedAt: number;
+  damageFrom: Map<string, { dmg: number; at: number }>;
+}
+
+export interface PlayerActor extends Actor {
+  kind: 'player';
+  client: Client;
+  queue: MoveInput[];
+  /** Simulated-time allowance so a client cannot out-run the server clock. */
+  budget: number;
+  lastSeq: number;
+  msgCount: number;
+  msgWindowStart: number;
+  progress: PlayerProgress;
+  /** DESIGN.md 6.2 log of recent Dominance outcomes (Postgres dominance_log later). */
+  recent: DominanceLogEntry[];
+  /** Times each opponent defeated this player (win-trading check). */
+  lostTo: Map<string, number[]>;
+  peeReadyAt: number;
+  mission: MissionRun;
+}
+
+export type Temperament = 'friendly' | 'neutral' | 'territorial' | 'aggressive';
+
+export interface NpcAi {
+  temperament: Temperament;
+  home: { x: number; z: number };
+  wanderTarget?: { x: number; z: number };
+  wanderUntil: number;
+  idleUntil: number;
+  aggroId?: string;
+  aggroUntil: number;
+  fleeId?: string;
+  fleeUntil: number;
+  intruderId?: string;
+  intruderSince: number;
+}
+
+export interface NpcActor extends Actor {
+  kind: 'npc';
+  ai: NpcAi;
+}

@@ -9,10 +9,24 @@
       canvas { display: block; }
       #hud { position: fixed; left: 16px; top: 16px; color: #1b2733; text-shadow: 0 1px 0 rgba(255,255,255,.6); pointer-events: none; }
       #hud .name { font-weight: 700; font-size: 18px; }
-      .bar { width: 220px; height: 12px; background: rgba(0,0,0,.25); border-radius: 6px; margin-top: 6px; overflow: hidden; }
+      .bar { width: 220px; height: 12px; background: rgba(0,0,0,.35); box-shadow: 0 0 0 1px rgba(255,255,255,.5); border-radius: 6px; margin-top: 6px; overflow: hidden; }
       .bar > i { display: block; height: 100%; }
       #hp > i { background: #e5484d; } #st > i { background: #f5a524; } #xp > i { background: #3e63dd; } #dom > i { background: #8e4ec6; }
       #status { position: fixed; right: 16px; top: 16px; color: #1b2733; font-size: 13px; text-align: right; }
+      .meta { margin-top: 6px; font-size: 12px; font-weight: 600; }
+      #mission { margin-top: 10px; padding: 6px 10px; background: rgba(255,255,255,.7); border-radius: 8px; font-size: 13px; width: 200px; }
+      #mission b { display: block; }
+      #toasts { position: fixed; right: 16px; top: 56px; display: flex; flex-direction: column; gap: 6px; align-items: flex-end; pointer-events: none; }
+      .toast { background: rgba(20,30,40,.82); color: #fff; padding: 6px 12px; border-radius: 8px; font-size: 13px; max-width: 320px; animation: fade 5s forwards; }
+      .toast.good { background: rgba(35,120,70,.9); } .toast.warn { background: rgba(170,80,30,.9); }
+      @keyframes fade { 0%,85% { opacity: 1; } 100% { opacity: 0; } }
+      #flash { position: fixed; inset: 0; pointer-events: none; box-shadow: inset 0 0 120px 40px rgba(220,30,40,.0); transition: box-shadow .35s; }
+      #flash.hit { box-shadow: inset 0 0 120px 40px rgba(220,30,40,.65); transition: none; }
+      #down { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(40,0,0,.45); color: #fff; font-size: 22px; text-align: center; pointer-events: none; }
+      #banner { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); font-size: 40px; font-weight: 800; color: #fff; text-shadow: 0 3px 0 rgba(0,0,0,.45); opacity: 0; pointer-events: none; transition: opacity .4s; text-align: center; }
+      #banner.show { opacity: 1; }
+      .dmg { position: fixed; font-weight: 800; font-size: 20px; color: #fff; text-shadow: 0 2px 0 rgba(0,0,0,.7); pointer-events: none; transform: translate(-50%, -50%); }
+      .dmg.me { color: #ff6b6b; }
       #help { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); color: #1b2733; font-size: 13px; background: rgba(255,255,255,.65); padding: 6px 12px; border-radius: 8px; }
     </style>
   </head>
@@ -23,9 +37,15 @@
       <div class="bar" id="st"><i></i></div>
       <div class="bar" id="xp" title="XP to next breed"><i></i></div>
       <div class="bar" id="dom" title="Dominance wins to next breed"><i></i></div>
+      <div class="meta" id="meta"></div>
+      <div id="mission"></div>
     </div>
+    <div id="toasts"></div>
+    <div id="flash"></div>
+    <div id="down"><div><b>Defeated</b><br />Respawning at Doghouse Alley...</div></div>
+    <div id="banner"></div>
     <div id="status"></div>
-    <div id="help">Click to look around · WASD move · Shift sprint · Space jump</div>
+    <div id="help">Click to look · <b>W</b> walk · <b>A/D</b> steer · <b>S</b> turn around · Shift sprint · Space jump · <b>Left-click</b> bite · <b>E</b> mark hydrant · <b>C</b> camera · Green circle = safe zone</div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

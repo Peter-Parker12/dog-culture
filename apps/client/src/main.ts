@@ -2,10 +2,12 @@ import * as THREE from 'three';
 import { Client, type Room } from 'colyseus.js';
 import {
   BREEDS,
+  C2S,
   HUB_BOUNDS,
   HUB_OBSTACLES,
   INPUT_DT,
   PROTOCOL_VERSION,
+  S2C,
   SIZE_CLASSES,
   deriveStats,
   getBreed,
@@ -15,7 +17,7 @@ import {
   type MoveInput,
   type MoveState,
 } from '@dog/shared';
-import { animateDog, createDogMesh, type DogView } from './dogMesh';
+import { TEMPERAMENT_COLOR, animateDog, createDogMesh, setHpBar, type DogView } from './dogMesh';
 import { buildHub } from './hub';
 
 // Production: same origin as the page (works behind HTTPS tunnels). Dev: local server.
@@ -28,40 +30,110 @@ const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
 document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(65, innerWidth / innerHeight, 0.1, 600);
-buildHub(scene);
+const camera = new THREE.PerspectiveCamera(65, innerWidth / innerHeight, 0.25, 1600);
+const hub = buildHub(scene);
 addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
 });
 
+// ---------- DOM helpers ----------
+const $ = (id: string) => document.getElementById(id)!;
+const setBar = (id: string, f: number) =>
+  (($(id).firstElementChild as HTMLElement).style.width = `${Math.max(0, Math.min(1, f)) * 100}%`);
+const statusEl = $('status');
+
+function toast(text: string, kind: 'good' | 'warn' | '' = '') {
+  const el = document.createElement('div');
+  el.className = `toast ${kind}`;
+  el.textContent = text;
+  $('toasts').appendChild(el);
+  setTimeout(() => el.remove(), 5000);
+  while ($('toasts').children.length > 5) $('toasts').firstElementChild!.remove();
+}
+let bannerTimer = 0;
+function banner(text: string) {
+  const b = $('banner');
+  b.textContent = text;
+  b.classList.add('show');
+  clearTimeout(bannerTimer);
+  bannerTimer = window.setTimeout(() => b.classList.remove('show'), 2800);
+}
+function flashHit() {
+  const f = $('flash');
+  f.classList.add('hit');
+  requestAnimationFrame(() => requestAnimationFrame(() => f.classList.remove('hit')));
+}
+
+interface Floater {
+  el: HTMLElement;
+  pos: THREE.Vector3;
+  born: number;
+}
+const floaters: Floater[] = [];
+function floatText(text: string, pos: THREE.Vector3, mine: boolean) {
+  const el = document.createElement('div');
+  el.className = `dmg${mine ? ' me' : ''}`;
+  el.textContent = text;
+  document.body.appendChild(el);
+  floaters.push({ el, pos: pos.clone(), born: performance.now() });
+}
+
 // ---------- input ----------
 const keys = new Set<string>();
-let camYaw = 0;
-let camPitch = 0.35;
+// Camera modes. 'front': camera sits in front of the dog and swings around as it turns, so you always
+// see its face; A/D steer, W walks, S turns around. 'chase': classic camera behind the dog (C toggles).
+type CamMode = 'front' | 'chase';
+let camMode: CamMode = 'front';
+const TURN_RATE = 2.6; // rad/s while A/D held
+let heading = 0; // the dog's steering heading in front mode (0 faces +z)
+let lastSentHeading = 0;
+let camYaw = 0; // chase mode: camera forward yaw
+let camAz = 0; // where the camera currently sits around the dog (azimuth, 0 = +z side)
+let camDist = 4;
+let camPitch = 0.3;
 let jumpQueued = false;
+function toggleCamera() {
+  if (camMode === 'front') {
+    camMode = 'chase';
+    camYaw = cur.yaw; // keep the dog's facing as the camera forward
+  } else {
+    camMode = 'front';
+    heading = cur.yaw;
+  }
+  toast(camMode === 'front' ? 'Camera: front view (A/D steer, S turn around)' : 'Camera: behind view (WASD relative to camera)');
+}
+const locked = () => document.pointerLockElement === renderer.domElement;
 addEventListener('keydown', (e) => {
   keys.add(e.code);
   if (e.code === 'Space') {
     jumpQueued = true;
     e.preventDefault();
   }
+  if (e.code === 'KeyE' && !e.repeat) sendAction('pee');
+  if (e.code === 'KeyC' && !e.repeat) toggleCamera();
+  if (e.code === 'KeyS' && !e.repeat && camMode === 'front') heading += Math.PI; // u-turn
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
-renderer.domElement.addEventListener('click', () => renderer.domElement.requestPointerLock());
-addEventListener('mousemove', (e) => {
-  if (document.pointerLockElement !== renderer.domElement) return;
-  camYaw -= e.movementX * 0.0025;
-  camPitch = Math.min(1.05, Math.max(-0.35, camPitch + e.movementY * 0.0025));
+renderer.domElement.addEventListener('mousedown', (e) => {
+  if (!locked()) {
+    renderer.domElement.requestPointerLock();
+    return;
+  }
+  if (e.button === 0) sendAction('bite');
 });
-
-// ---------- HUD ----------
-const $ = (id: string) => document.getElementById(id)!;
-const setBar = (id: string, f: number) => (($(id).firstElementChild as HTMLElement).style.width = `${Math.max(0, Math.min(1, f)) * 100}%`);
-const statusEl = $('status');
+addEventListener('mousemove', (e) => {
+  if (!locked()) return;
+  if (camMode === 'front') heading += e.movementX * 0.0025; // mouse right = toward screen right
+  else camYaw -= e.movementX * 0.0025;
+  camPitch = Math.min(1.05, Math.max(-0.2, camPitch + e.movementY * 0.0025));
+});
 
 // ---------- game state ----------
 interface Remote {
@@ -69,11 +141,17 @@ interface Remote {
   target: THREE.Vector3;
   targetYaw: number;
   breedId: string;
+  kind: string;
+  anim: string;
+  status: string;
 }
 const remotes = new Map<string, Remote>();
 let room: Room | null = null;
 let myId = '';
 let myBreedId = 'mutt';
+let myAnim = 'idle';
+let myStatus = 'alive';
+let myAnimOverrideUntil = 0;
 let cur: MoveState = initialMoveState(0, 0, getBreed('mutt').stats);
 let prev: MoveState = cur;
 let seq = 0;
@@ -82,7 +160,6 @@ let myView: DogView | null = null;
 let myViewBreed = '';
 let fixedAcc = 0;
 let lastTime = performance.now();
-let sendBudgetNote = '';
 
 const paramsFor = (breedId: string) => {
   const b = getBreed(breedId);
@@ -94,26 +171,46 @@ const paramsFor = (breedId: string) => {
   };
 };
 
+function sendAction(type: 'bite' | 'pee') {
+  if (!room || myStatus === 'downed') return;
+  room.send(C2S.action, { type });
+  if (type === 'bite') {
+    myAnim = 'bite';
+    myAnimOverrideUntil = performance.now() + 450;
+  }
+}
+
 function ensureMyView() {
   if (myViewBreed === myBreedId && myView) return;
   if (myView) scene.remove(myView.group);
-  myView = createDogMesh(getBreed(myBreedId), 'You');
+  myView = createDogMesh(getBreed(myBreedId), { label: 'You', labelColor: '#ffe58a' });
   scene.add(myView.group);
   myViewBreed = myBreedId;
 }
 
 function gatherInput(): MoveInput {
-  const f = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
-  const r = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+  const up = keys.has('KeyW') || keys.has('ArrowUp');
+  const down = keys.has('KeyS') || keys.has('ArrowDown');
+  const left = keys.has('KeyA') || keys.has('ArrowLeft');
+  const right = keys.has('KeyD') || keys.has('ArrowRight');
   const jump = jumpQueued || keys.has('Space');
   jumpQueued = false;
+  const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
+  if (camMode === 'front') {
+    // The camera looks back at the dog, so screen-right is the dog's left: D raises the heading.
+    heading += ((right ? 1 : 0) - (left ? 1 : 0)) * TURN_RATE * INPUT_DT;
+    // A tiny forward nudge lets the server apply the new facing while standing still.
+    const turning = heading !== lastSentHeading;
+    lastSentHeading = heading;
+    return { seq: ++seq, dt: INPUT_DT, moveX: 0, moveZ: up ? 1 : turning ? 0.002 : 0, yaw: heading, sprint, jump };
+  }
   return {
     seq: ++seq,
     dt: INPUT_DT,
-    moveX: r,
-    moveZ: f,
+    moveX: (right ? 1 : 0) - (left ? 1 : 0),
+    moveZ: (up ? 1 : 0) - (down ? 1 : 0),
     yaw: camYaw,
-    sprint: keys.has('ShiftLeft') || keys.has('ShiftRight'),
+    sprint,
     jump,
   };
 }
@@ -125,7 +222,7 @@ function reconcile(server: any) {
   };
   while (pending.length && pending[0].seq <= server.lastSeq) pending.shift();
   const params = paramsFor(myBreedId);
-  for (const input of pending) s = stepMovement(s, input, params);
+  if (server.status !== 'downed') for (const input of pending) s = stepMovement(s, input, params);
   const err = Math.hypot(s.x - cur.x, s.z - cur.z);
   if (err > 0.02) {
     cur = s;
@@ -143,28 +240,51 @@ function updateHud(server: any) {
   setBar('st', server.stamina / deriveStats(b.stats).staminaPool);
   setBar('xp', nb ? (server.xp - b.xpRequired) / (nb.xpRequired - b.xpRequired) : 1);
   setBar('dom', nb ? server.dominanceWins / nb.dominanceWinsRequired : 1);
+  $('meta').textContent = nb
+    ? `XP ${server.xp}/${nb.xpRequired}  ·  Dominance ${server.dominanceWins}/${nb.dominanceWinsRequired}  →  ${nb.name}`
+    : 'Final breed reached';
 }
+
+const lookFor = (dog: any) =>
+  dog.kind === 'npc'
+    ? {
+        label: `${dog.champion ? '★ ' : ''}${dog.name}`,
+        labelColor: dog.champion ? '#ffd24a' : TEMPERAMENT_COLOR[dog.temperament] ?? '#fff',
+        showHp: false,
+      }
+    : { label: dog.name, labelColor: '#ffffff', showHp: true };
 
 function syncRemotes(state: any) {
   const seen = new Set<string>();
+  let players = 0;
+  let npcs = 0;
   state.dogs.forEach((dog: any, id: string) => {
+    if (dog.kind === 'npc') npcs++;
+    else players++;
     if (id === myId) {
       reconcile(dog);
       updateHud(dog);
+      if (performance.now() > myAnimOverrideUntil) myAnim = dog.anim;
+      myStatus = dog.status;
+      $('down').style.display = dog.status === 'downed' ? 'flex' : 'none';
+      if (myView) setHpBar(myView, dog.hp / dog.maxHp, false);
       return;
     }
     seen.add(id);
     let r = remotes.get(id);
     if (!r || r.breedId !== dog.breedId) {
       if (r) scene.remove(r.view.group);
-      const view = createDogMesh(getBreed(dog.breedId), dog.name);
+      const view = createDogMesh(getBreed(dog.breedId), lookFor(dog));
       view.group.position.set(dog.x, dog.y, dog.z);
       scene.add(view.group);
-      r = { view, target: new THREE.Vector3(), targetYaw: dog.yaw, breedId: dog.breedId };
+      r = { view, target: new THREE.Vector3(), targetYaw: dog.yaw, breedId: dog.breedId, kind: dog.kind, anim: 'idle', status: 'alive' };
       remotes.set(id, r);
     }
     r.target.set(dog.x, dog.y, dog.z);
     r.targetYaw = dog.yaw;
+    r.anim = dog.anim;
+    r.status = dog.status;
+    setHpBar(r.view, dog.hp / dog.maxHp, dog.kind === 'player');
   });
   for (const [id, r] of remotes) {
     if (!seen.has(id)) {
@@ -172,7 +292,38 @@ function syncRemotes(state: any) {
       remotes.delete(id);
     }
   }
-  statusEl.textContent = `${state.dogs.size} dog${state.dogs.size === 1 ? '' : 's'} in Doghouse Alley${sendBudgetNote}`;
+  statusEl.textContent = `${players} player${players === 1 ? '' : 's'} · ${npcs} NPC dogs in Doghouse Alley`;
+}
+
+function dogPosition(id: string): THREE.Vector3 | null {
+  if (id === myId) return myView ? myView.group.position.clone().setY(myView.group.position.y + 1.2) : null;
+  const r = remotes.get(id);
+  return r ? r.view.group.position.clone().setY(r.view.group.position.y + 1.2) : null;
+}
+
+function wireEvents(r: Room) {
+  r.onMessage(S2C.hit, (m: { targetId: string; attackerId: string; damage: number }) => {
+    const p = dogPosition(m.targetId);
+    if (p) floatText(`-${m.damage}`, p, m.targetId === myId);
+    if (m.targetId === myId) flashHit();
+  });
+  r.onMessage(S2C.xp, (m: { amount: number; reason: string }) => toast(`+${m.amount} XP (${m.reason})`, 'good'));
+  r.onMessage(S2C.dominanceWin, (m: { weight: number; count: number; required: number }) =>
+    toast(`Dominance win${m.weight > 1 ? ' x2 (Champion)' : ''}: ${m.count}/${m.required}`, 'good'));
+  r.onMessage(S2C.levelUp, (m: { breedId: string; via: string }) => {
+    banner(`You evolved into a ${getBreed(m.breedId).name}!`);
+    toast(`Evolved via ${m.via === 'dominance' ? 'Dominance' : 'XP'}`, 'good');
+  });
+  r.onMessage(S2C.notice, (m: { text: string }) => toast(m.text));
+  r.onMessage(S2C.downed, () => {});
+  r.onMessage(S2C.respawn, () => {});
+  r.onMessage(S2C.missionUpdate, (m: { missionId: string; progress: number; target: number }) => {
+    $('mission').innerHTML = `<b>Mark Your Territory</b>Poles marked: ${m.progress}/${m.target}<br /><small>Stand by a red hydrant (yellow ring) and press E</small>`;
+  });
+  r.onMessage(S2C.missionComplete, (m: { xp: number }) => {
+    banner('Mission complete!');
+    toast(`Mark Your Territory complete: +${m.xp} XP`, 'good');
+  });
 }
 
 async function connect() {
@@ -182,6 +333,7 @@ async function connect() {
     localStorage.setItem('dogName', name);
     room = await client.joinOrCreate('region', { regionId: 'hub', name, protocol: PROTOCOL_VERSION });
     myId = room.sessionId;
+    wireEvents(room);
     room.onStateChange((s) => syncRemotes(s));
     room.onLeave(() => {
       room = null;
@@ -195,7 +347,25 @@ async function connect() {
   }
 }
 
+// Pull the camera in when a building, car or tree is between it and the dog.
+function clampCameraDistance(t: THREE.Vector3, dx: number, dy: number, dz: number, wanted: number): number {
+  const MIN = 1.3;
+  for (let d = 1.0; d <= wanted; d += 0.3) {
+    const x = t.x + dx * d;
+    const y = t.y + dy * d;
+    const z = t.z + dz * d;
+    if (y < 0.4) return Math.max(MIN, d - 0.3);
+    for (const o of HUB_OBSTACLES) {
+      if (x > o.minX - 0.35 && x < o.maxX + 0.35 && z > o.minZ - 0.35 && z < o.maxZ + 0.35 && y < o.height + 0.3) {
+        return Math.max(MIN, d - 0.3);
+      }
+    }
+  }
+  return wanted;
+}
+
 // ---------- main loop ----------
+const tmp = new THREE.Vector3();
 function frame(now: number) {
   const dt = Math.min(0.1, (now - lastTime) / 1000);
   lastTime = now;
@@ -205,11 +375,11 @@ function frame(now: number) {
     fixedAcc -= INPUT_DT;
     const input = gatherInput();
     prev = cur;
-    cur = stepMovement(cur, input, params);
+    if (myStatus !== 'downed') cur = stepMovement(cur, input, params);
     if (room) {
       pending.push(input);
       if (pending.length > 120) pending.shift();
-      room.send('input', input);
+      room.send(C2S.input, input);
     }
   }
   const alpha = fixedAcc / INPUT_DT;
@@ -221,9 +391,11 @@ function frame(now: number) {
   const my = myView!;
   const scale = SIZE_CLASSES[getBreed(myBreedId).sizeClass].modelScale;
   my.group.position.set(px, py, pz);
-  my.group.rotation.y = cur.yaw;
+  let dyaw = cur.yaw - my.group.rotation.y;
+  dyaw = Math.atan2(Math.sin(dyaw), Math.cos(dyaw));
+  my.group.rotation.y += dyaw * (1 - Math.exp(-dt * 16));
   const mySpeed = Math.hypot(cur.x - prev.x, cur.z - prev.z) / INPUT_DT;
-  animateDog(my, mySpeed, dt, now / 1000);
+  animateDog(my, mySpeed, dt, now / 1000, now < myAnimOverrideUntil ? 'bite' : myAnim, myStatus);
 
   for (const r of remotes.values()) {
     const g = r.view.group;
@@ -233,24 +405,45 @@ function frame(now: number) {
     let dy = r.targetYaw - g.rotation.y;
     dy = Math.atan2(Math.sin(dy), Math.cos(dy));
     g.rotation.y += dy * k;
-    animateDog(r.view, g.position.distanceTo(before) / Math.max(dt, 1e-4), dt, now / 1000);
+    animateDog(r.view, g.position.distanceTo(before) / Math.max(dt, 1e-4), dt, now / 1000, r.anim, r.status);
   }
 
-  // Third-person chase camera. Behind = -forward where forward = (sin yaw, cos yaw).
-  const dist = (2.8 + scale) * (1 + camPitch * 0.15);
+  // Camera: orbit position around the dog. Front mode keeps it ahead of the dog (always its face);
+  // chase mode keeps it behind. Azimuth follows smoothly, distance shrinks to avoid walls.
+  const desiredAz = camMode === 'front' ? heading : camYaw + Math.PI;
+  let dAz = desiredAz - camAz;
+  dAz = Math.atan2(Math.sin(dAz), Math.cos(dAz));
+  camAz += dAz * (1 - Math.exp(-dt * (camMode === 'front' ? 6 : 22)));
+  const wanted = camMode === 'front' ? 2.5 + scale * 1.2 : (2.8 + scale) * (1 + camPitch * 0.15);
   const target = new THREE.Vector3(px, py + 0.55 * scale + 0.3, pz);
   const cp = Math.cos(camPitch);
-  const desired = new THREE.Vector3(
-    target.x - Math.sin(camYaw) * cp * dist,
-    target.y + Math.sin(camPitch) * dist,
-    target.z - Math.cos(camYaw) * cp * dist,
-  );
-  desired.y = Math.max(0.4, desired.y);
-  camera.position.lerp(desired, 1 - Math.exp(-dt * 18));
-  camera.lookAt(target);
+  const dirX = Math.sin(camAz) * cp;
+  const dirY = Math.sin(camPitch);
+  const dirZ = Math.cos(camAz) * cp;
+  const allowed = clampCameraDistance(target, dirX, dirY, dirZ, wanted);
+  camDist += (allowed - camDist) * (1 - Math.exp(-dt * (allowed < camDist ? 25 : 3)));
+  camera.position.set(target.x + dirX * camDist, Math.max(0.45, target.y + dirY * camDist), target.z + dirZ * camDist);
+  camera.lookAt(target.x, target.y + 0.1, target.z);
   const sprinting = keys.has('ShiftLeft') && mySpeed > 1;
   camera.fov += ((sprinting ? 75 : 65) - camera.fov) * Math.min(1, dt * 6);
   camera.updateProjectionMatrix();
+  hub.update(dt, now / 1000, target);
+
+  // Floating damage numbers
+  for (let i = floaters.length - 1; i >= 0; i--) {
+    const f = floaters[i];
+    const age = (now - f.born) / 900;
+    if (age >= 1) {
+      f.el.remove();
+      floaters.splice(i, 1);
+      continue;
+    }
+    tmp.copy(f.pos).y += age * 1.2;
+    tmp.project(camera);
+    f.el.style.left = `${(tmp.x * 0.5 + 0.5) * innerWidth}px`;
+    f.el.style.top = `${(-tmp.y * 0.5 + 0.5) * innerHeight}px`;
+    f.el.style.opacity = tmp.z < 1 ? String(1 - age * age) : '0';
+  }
 
   renderer.render(scene, camera);
   requestAnimationFrame(frame);

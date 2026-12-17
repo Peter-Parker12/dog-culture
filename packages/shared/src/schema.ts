@@ -25,6 +25,9 @@ export class DogState extends Schema {
   declare lastSeq: number;
   declare xp: number;
   declare dominanceWins: number;
+  /** NPC only: friendly | neutral | territorial | aggressive */
+  declare temperament: string;
+  declare champion: boolean;
 
   constructor() {
     super();
@@ -45,6 +48,8 @@ export class DogState extends Schema {
     this.lastSeq = 0;
     this.xp = 0;
     this.dominanceWins = 0;
+    this.temperament = '';
+    this.champion = false;
   }
 }
 defineTypes(DogState, {
@@ -65,6 +70,8 @@ defineTypes(DogState, {
   lastSeq: 'uint32',
   xp: 'uint32',
   dominanceWins: 'uint16',
+  temperament: 'string',
+  champion: 'boolean',
 });
 
 export class RegionState extends Schema {

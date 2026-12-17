@@ -545,7 +545,7 @@ Example spawn table:
 
 ## 9. Client
 
-- **Camera:** third-person chase camera, 2.5–4 m behind and 1–1.5 m above, spring-arm with wall collision, mouse orbit (pitch −20° to 60°), FOV 65° (→ 75° when sprinting).
+- **Camera (default, front view):** the camera sits in front of the dog and always shows its face. It swings around smoothly as the dog turns. Steering is heading-based: **A/D** turn (screen-right = D), **W** walks forward, **S** is a u-turn, mouse X also steers. **C** toggles the classic behind-the-dog chase camera (camera-relative WASD). Both modes pull in when a building, car or tree is in the way. Pitch −11° to 60°, FOV 65° (→ 75° when sprinting).
 - **Sniff mode (hold key):** lowers camera to nose level, shows scent trails and highlighted objects within the nose radius.
 - **Controls:** WASD move, Shift sprint, Space jump, C crouch, LMB bite, RMB guard, Q lunge, E interact, F bark, V sniff, Ctrl dodge, 1–4 ability and emotes, M map, Tab party/scoreboard. Gamepad supported.
 - **HUD:** HP and stamina bars, breed and tier, XP bar and Dominance meter (`wins / required`), ability cooldown, mini-map, mission tracker, kill/defeat feed.
@@ -658,16 +658,28 @@ Open questions for the owner:
 
 | Item | State |
 |---|---|
-| SETUP-1, SETUP-2 | Done. Workspace, shared types, stat formulas, movement, progression, dominance rules (24 unit tests) |
-| BE-1 (partial), BE-4 | Done for the hub: `RegionRoom` with authoritative movement, collision, input budget (speed-hack guard), sequence acks. Smoke test `pnpm smoke` passes (two bots, speed-hack case) |
-| CL-1, CL-2, CL-3 (basic) | Done: Vite + Three.js client, third-person camera, prediction and reconciliation, remote interpolation, HUD |
-| MAP-2 (hub only), CHR-3 (placeholder) | Greybox hub and a box-built dog. Real art pending |
-| Not started | BE-2/3 (DB, auth), BE-5+ (combat, missions, NPC dogs), MAP-3+ (exporter, navmesh), CHR-2/4+ |
+| SETUP-1, SETUP-2 | Done. Workspace, shared types, stat formulas, movement, progression, dominance rules, combat helpers (33 unit tests) |
+| BE-4 | Done for the hub: authoritative movement, collision, input budget (speed-hack guard), sequence acks |
+| BE-5 (partial) | Bite combat: wind-up, cone and range check, cooldown, damage from breed stats, downed 5 s, respawn with 3 s invulnerability, spawn shield for tier 1-2 (ends on first attack), safe zone, HP regen. Not yet: lunge, bark, dodge, guard, the 20 breed abilities, lag compensation |
+| BE-6 | Done in memory: combat XP, death XP loss, Dominance verdicts (size class, repeats, win-trading, champion double), promotion by XP or Dominance, level-up events. Not yet persisted (no database) |
+| BE-7 (partial) | `data/missions.json` has all 30 missions. Engine runs `mark_territory` (pee on 5 poles, key E). Other missions are flagged `implemented: false` |
+| BE-8 (partial) | NPC dogs in the hub: 14 strays plus the champion Captain Crumb. Temperaments (friendly flees, neutral and territorial fight back, aggressive hunts), wander, chase, leash, respawn as new individuals. Not yet: walkers, packs, guards, navmesh pathfinding |
+| CL-1..CL-4, CL-5 (basic) | Client: prediction, camera, HUD, bite with lunge animation, damage numbers, hit flash, HP bars, mission tracker, toasts, level-up banner, defeat screen, safe-zone ring |
+| MAP-2 (hub only), CHR-3 (placeholder) | Hub is now a generated city (below). Dog is still a box-built placeholder with a face. Real glTF art pending |
+| Not started | BE-2/3 (database, auth), BE-9 (duels, parties, region transfer), BE-10, MAP-3+ (exporter, navmesh), CHR-2/4+, CL-6+ |
+
+**Hub city (`packages/shared/src/hubLayout.ts`)**: one seeded generator shared by server (colliders) and client (rendering). 300 x 300 m, 3 roads each way (two streets, one avenue) forming 16 blocks with 4 m sidewalks: 4 corner towers, offices, apartments, a market with stalls, shops, a diner, row houses with picket fences, a warehouse district, a park with a bone statue, and a fenced dog park with agility hurdles and a tunnel. Cobbled plaza with a fountain at the spawn (the safe zone). About 120 buildings, 140 trees, 60 parked cars, 100 street lamps and 500 colliders. Rendering is procedural (canvas textures, merged instanced props, sky dome, clouds, soft shadows that follow the player, ACES tone mapping) with no external assets. Hydrants are the mission targets and have a pulsing yellow ring.
 
 Deviations from sections above, to revisit:
-- The client uses plain Three.js (no React Three Fiber) for M0. HUD is plain DOM.
-- The server uses `@colyseus/core` + `@colyseus/ws-transport` (not the `colyseus` umbrella, whose uWebSockets transport fails to install in restricted networks) and a plain Node `http` handler for `/health`. Fastify arrives with the REST work (BE-3).
+- The client uses plain Three.js (no React Three Fiber). HUD is plain DOM.
+- The server uses `@colyseus/core` + `@colyseus/ws-transport` (the `colyseus` umbrella's uWebSockets transport fails to install in restricted networks) and a plain Node `http` handler for `/health` and static files. Fastify arrives with the REST work (BE-3).
 - Stamina regenerates immediately when not sprinting (spec: after 1 s idle).
-- Schema classes use `declare` fields plus constructor assignment (required for Colyseus Schema to work under esbuild/tsx).
+- NPC respawn is 45 s and champion respawn 300 s (spec: 2-5 min and 30 min) so testing is practical. See `packages/shared/src/constants.ts`.
+- Hub NPCs are drawn from tiers 1-10 only (home breed Mutt 45%) so new players are not met by giants. Spec: all breeds roam everywhere, to be restored with tier-appropriate pools.
+- The safe zone is a 12 m circle at the hub spawn, not the whole hub.
+- Schema classes use `declare` fields plus constructor assignment (required for Colyseus Schema under esbuild/tsx).
 
-Run it: `pnpm install`, `pnpm dev:server`, `pnpm dev:client`, open http://localhost:5173 in two tabs. Test: `pnpm test`, `pnpm typecheck`, and `pnpm smoke` (server running).
+Test hooks (server env): `DOG_SHIELD_SECONDS=0` disables the new-player shield, `DOG_NPC_COUNT=0` removes NPC dogs.
+
+Run it: `pnpm install`, `pnpm dev:server`, `pnpm dev:client`, open http://localhost:5173 in two tabs. Controls: W walk, A/D steer, S turn around, mouse steer/pitch (click to capture), Shift sprint, Space jump, left-click bite, E mark hydrant, C switch camera.
+Checks: `pnpm test` and `pnpm typecheck`. With a server running as `DOG_SHIELD_SECONDS=0 DOG_NPC_COUNT=0 pnpm dev:server`, `pnpm smoke` (two-bot movement, safe zone, Dominance promotion, mission). With `DOG_SHIELD_SECONDS=0 pnpm dev:server`, `pnpm --filter @dog/tools npc` (NPC dogs).

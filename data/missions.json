@@ -1,0 +1,638 @@
+{
+  "version": 1,
+  "missions": [
+    {
+      "id": "mark_territory",
+      "name": "Mark Your Territory",
+      "description": "Pee on 5 poles around the hub.",
+      "difficulty": "easy",
+      "mode": "solo",
+      "maxPlayers": 1,
+      "xp": 20,
+      "bones": 10,
+      "implemented": true,
+      "objectives": [
+        {
+          "id": "mark",
+          "type": "pee_on",
+          "count": 5,
+          "targetPrefix": "POLE_"
+        }
+      ]
+    },
+    {
+      "id": "buried_bone",
+      "name": "Sniff Out the Bone",
+      "description": "Follow the scent trail and dig up the buried bone.",
+      "difficulty": "easy",
+      "mode": "solo",
+      "maxPlayers": 1,
+      "xp": 30,
+      "bones": 15,
+      "suggestedTerritory": "r1_beagle",
+      "implemented": false,
+      "objectives": [
+        {
+          "id": "trail",
+          "type": "sniff_follow",
+          "trailId": "bone_trail_1"
+        },
+        {
+          "id": "dig",
+          "type": "dig",
+          "spotId": "bone_spot_1"
+        }
+      ]
+    },
+    {
+      "id": "greet_neighbors",
+      "name": "Greet the Neighbors",
+      "description": "Wag at 3 neighbors.",
+      "difficulty": "easy",
+      "mode": "solo",
+      "maxPlayers": 1,
+      "xp": 25,
+      "bones": 13,
+      "suggestedTerritory": "r1_pug",
+      "implemented": false,
+      "objectives": [
+        {
+          "id": "greet",
+          "type": "interact_npc",
+          "npcId": "neighbor",
+          "count": 3
+        }
+      ]
+    },
+    {
+      "id": "beg_treats",
+      "name": "Beg for Treats",
+      "description": "Sit by the food vendor until you are fed.",
+      "difficulty": "easy",
+      "mode": "solo",
+      "maxPlayers": 1,
+      "xp": 20,
+      "bones": 10,
+      "suggestedTerritory": "r1_pug",
+      "implemented": false,
+      "objectives": [
+        {
+          "id": "beg",
+          "type": "interact_npc",
+          "npcId": "food_vendor"
+        }
+      ]
+    },
+    {
+      "id": "fetch_stick",
+      "name": "Fetch the Stick",
+      "description": "Bring the thrown stick back to its owner.",
+      "difficulty": "easy",
+      "mode": "solo",
+      "maxPlayers": 1,
+      "xp": 30,
+      "bones": 15,
+      "suggestedTerritory": "r3_golden",
+      "implemented": false,
+      "objectives": [
+        {
+          "id": "fetch",
+          "type": "fetch_item",
+          "itemId": "stick",
+          "deliverTo": "owner_npc"
+        }
+      ]
+    },
+    {
+      "id": "roll_in_grass",
+      "name": "Roll in the Grass",
+      "description": "Find the muddy patch and roll in it.",
+      "difficulty": "easy",
+      "mode": "solo",
+      "maxPlayers": 1,
+      "xp": 10,
+      "bones": 5,
+      "suggestedTerritory": "r2_cocker",
+      "implemented": false,
+      "objectives": [
+        {
+          "id": "mud",
+          "type": "collect",
+          "itemPrefix": "MUD_",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "chase_pigeons",
+      "name": "Chase the Pigeons",
+      "description": "Scatter 10 pigeons.",
+      "difficulty": "easy",
+      "mode": "solo",
+      "maxPlayers": 1,
+      "xp": 25,
+      "bones": 13,
+      "suggestedTerritory": "r2_shiba",
+      "implemented": false,
+      "objectives": [
+        {
+          "id": "scatter",
+          "type": "bark_at",
+          "npcId": "pigeon",
+          "count": 10
+        }
+      ]
+    },
+    {
+      "id": "fountain_tour",
+      "name": "Drink from the Fountain",
+      "description": "Reach 3 fountains.",
+      "difficulty": "easy",
+      "mode": "solo",
+      "maxPlayers": 1,
+      "xp": 20,
+      "bones": 10,
+      "suggestedTerritory": "r2_poodle",
+      "implemented": false,
+      "objectives": [
+        {
+          "id": "drink",
+          "type": "collect",
+          "itemPrefix": "FOUNTAIN_",
+          "count": 3
+        }
+      ]
+    },
+    {
+      "id": "tourist_photo",
+      "name": "Pose for a Photo",
+      "description": "Sit still for a tourist.",
+      "difficulty": "easy",
+      "mode": "solo",
+      "maxPlayers": 1,
+      "xp": 15,
+      "bones": 8,
+      "suggestedTerritory": "r2_poodle",
+      "implemented": false,
+      "objectives": [
+        {
+          "id": "pose",
+          "type": "interact_npc",
+          "npcId": "tourist"
+        }
+      ]
+    },
+    {
+      "id": "steal_sock",
+      "name": "Steal a Sock",
+      "description": "Grab a sock without being seen.",
+      "difficulty": "easy",
+      "mode": "solo",
+      "maxPlayers": 1,
+      "xp": 40,
+      "bones": 20,
+      "suggestedTerritory": "r1_corgi",
+      "implemented": false,
+      "objectives": [
+        {
+          "id": "sock",
+          "type": "fetch_item",
+          "itemId": "sock",
+          "deliverTo": "hideout"
+        }
+      ]
+    },
+    {
+      "id": "talk_to_people",
+      "name": "Talk to the People",
+      "description": "Bark at 5 people and finish their requests.",
+      "difficulty": "medium",
+      "mode": "solo",
+      "maxPlayers": 1,
+      "xp": 60,
+      "bones": 30,
+      "suggestedTerritory": "r1_pug",
+      "implemented": false,
+      "objectives": [
+        {
+          "id": "talk",
+          "type": "bark_at",
+          "npcId": "any_human",
+          "count": 5
+        }
+      ]
+    },
+    {
+      "id": "deliver_message",
+      "name": "Deliver the Message",
+      "description": "Carry the note to another district in 3 minutes.",
+      "difficulty": "medium",
+      "mode": "solo",
+      "maxPlayers": 1,
+      "xp": 80,
+      "bones": 40,
+      "timeLimitSec": 180,
+      "implemented": false,
+      "objectives": [
+        {
+          "id": "deliver",
+          "type": "deliver",
+          "itemId": "note",
+          "to": "far_district"
+        }
+      ]
+    },
+    {
+      "id": "follow_thief",
+      "name": "Follow the Thief",
+      "description": "Tail the suspicious stranger without being noticed.",
+      "difficulty": "medium",
+      "mode": "solo",
+      "maxPlayers": 1,
+      "xp": 100,
+      "bones": 50,
+      "suggestedTerritory": "r4_doberman",
+      "implemented": false,
+      "objectives": [
+        {
+          "id": "tail",
+          "type": "tail_target",
+          "npcId": "thief",
+          "maxDistM": 25,
+          "minDistM": 8
+        }
+      ]
+    },
+    {
+      "id": "sausage_raid",
+      "name": "Sausage Raid",
+      "description": "Steal sausages while the owner is distracted.",
+      "difficulty": "medium",
+      "mode": "solo",
+      "maxPlayers": 1,
+      "xp": 90,
+      "bones": 45,
+      "suggestedTerritory": "r2_bulldog",
+      "implemented": false,
+      "objectives": [
+        {
+          "id": "sausage",
+          "type": "fetch_item",
+          "itemId": "sausage",
+          "deliverTo": "safe_spot"
+        }
+      ]
+    },
+    {
+      "id": "rescue_kitten",
+      "name": "Rescue the Kitten",
+      "description": "Find a route to the roof and free the kitten.",
+      "difficulty": "medium",
+      "mode": "solo",
+      "maxPlayers": 1,
+      "xp": 110,
+      "bones": 55,
+      "suggestedTerritory": "r1_corgi",
+      "implemented": false,
+      "objectives": [
+        {
+          "id": "kitten",
+          "type": "interact_npc",
+          "npcId": "kitten"
+        }
+      ]
+    },
+    {
+      "id": "lost_tourist",
+      "name": "Lost Tourist",
+      "description": "Guide the tourist to the landmark.",
+      "difficulty": "medium",
+      "mode": "solo",
+      "maxPlayers": 1,
+      "xp": 70,
+      "bones": 35,
+      "suggestedTerritory": "r2_shiba",
+      "implemented": false,
+      "objectives": [
+        {
+          "id": "guide",
+          "type": "escort",
+          "npcId": "tourist",
+          "to": "landmark"
+        }
+      ]
+    },
+    {
+      "id": "mailman_showdown",
+      "name": "Mailman Showdown",
+      "description": "Bark at the mailman 3 times without getting caught.",
+      "difficulty": "medium",
+      "mode": "solo",
+      "maxPlayers": 1,
+      "xp": 60,
+      "bones": 30,
+      "suggestedTerritory": "r1_corgi",
+      "implemented": false,
+      "objectives": [
+        {
+          "id": "bark",
+          "type": "bark_at",
+          "npcId": "mailman",
+          "count": 3
+        }
+      ]
+    },
+    {
+      "id": "dig_treasure",
+      "name": "Dig for Treasure",
+      "description": "Find 3 diggable spots from the clues.",
+      "difficulty": "medium",
+      "mode": "solo",
+      "maxPlayers": 1,
+      "xp": 100,
+      "bones": 50,
+      "suggestedTerritory": "r1_dachshund",
+      "implemented": false,
+      "objectives": [
+        {
+          "id": "dig",
+          "type": "collect",
+          "itemPrefix": "DIG_",
+          "count": 3
+        }
+      ]
+    },
+    {
+      "id": "park_race",
+      "name": "Park Race",
+      "description": "Race through the park checkpoints.",
+      "difficulty": "medium",
+      "mode": "competitive",
+      "maxPlayers": 8,
+      "xp": 100,
+      "bones": 50,
+      "suggestedTerritory": "r2_cocker",
+      "implemented": false,
+      "objectives": [
+        {
+          "id": "race",
+          "type": "race",
+          "checkpoints": [
+            "cp1",
+            "cp2",
+            "cp3",
+            "cp4"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "trash_raid",
+      "name": "Trash Can Raid",
+      "description": "Search 5 bins quietly.",
+      "difficulty": "medium",
+      "mode": "solo",
+      "maxPlayers": 1,
+      "xp": 80,
+      "bones": 40,
+      "suggestedTerritory": "r4_rottweiler",
+      "implemented": false,
+      "objectives": [
+        {
+          "id": "bins",
+          "type": "collect",
+          "itemPrefix": "BIN_",
+          "count": 5
+        }
+      ]
+    },
+    {
+      "id": "doggy_therapy",
+      "name": "Doggy Therapy",
+      "description": "Comfort 3 sad people.",
+      "difficulty": "medium",
+      "mode": "solo",
+      "maxPlayers": 1,
+      "xp": 70,
+      "bones": 35,
+      "suggestedTerritory": "r3_golden",
+      "implemented": false,
+      "objectives": [
+        {
+          "id": "comfort",
+          "type": "interact_npc",
+          "npcId": "sad_npc",
+          "count": 3
+        }
+      ]
+    },
+    {
+      "id": "jailbreak",
+      "name": "Jailbreak",
+      "description": "Find the key and free 4 dogs from the pound.",
+      "difficulty": "hard",
+      "mode": "coop",
+      "maxPlayers": 4,
+      "xp": 250,
+      "bones": 125,
+      "suggestedTerritory": "r4_german_shepherd",
+      "implemented": false,
+      "objectives": [
+        {
+          "id": "key",
+          "type": "fetch_item",
+          "itemId": "cell_key",
+          "deliverTo": "pound"
+        },
+        {
+          "id": "free",
+          "type": "collect",
+          "itemPrefix": "CAGE_",
+          "count": 4
+        }
+      ]
+    },
+    {
+      "id": "sewer_run",
+      "name": "Sewer Run",
+      "description": "Collect 5 lost items underground.",
+      "difficulty": "hard",
+      "mode": "solo",
+      "maxPlayers": 1,
+      "xp": 200,
+      "bones": 100,
+      "suggestedTerritory": "r1_dachshund",
+      "implemented": false,
+      "objectives": [
+        {
+          "id": "items",
+          "type": "collect",
+          "itemPrefix": "SEWER_ITEM_",
+          "count": 5
+        }
+      ]
+    },
+    {
+      "id": "guard_house",
+      "name": "Guard the House",
+      "description": "Hold off burglars for 2 minutes.",
+      "difficulty": "hard",
+      "mode": "coop",
+      "maxPlayers": 4,
+      "xp": 220,
+      "bones": 110,
+      "suggestedTerritory": "r5_great_dane",
+      "implemented": false,
+      "objectives": [
+        {
+          "id": "guard",
+          "type": "hold_zone",
+          "zoneIds": [
+            "house"
+          ],
+          "holdSec": 120
+        }
+      ]
+    },
+    {
+      "id": "pack_leader_trial",
+      "name": "Pack Leader Trial",
+      "description": "Defeat a Champion dog (counts as 2 Dominance wins).",
+      "difficulty": "hard",
+      "mode": "solo",
+      "maxPlayers": 1,
+      "xp": 300,
+      "bones": 150,
+      "implemented": false,
+      "objectives": [
+        {
+          "id": "duel",
+          "type": "defeat_npc",
+          "npcId": "champion"
+        }
+      ]
+    },
+    {
+      "id": "butcher_heist",
+      "name": "Heist at the Butcher",
+      "description": "Distract, dig, carry and keep watch.",
+      "difficulty": "hard",
+      "mode": "coop",
+      "maxPlayers": 4,
+      "xp": 400,
+      "bones": 200,
+      "suggestedTerritory": "r2_bulldog",
+      "implemented": false,
+      "objectives": [
+        {
+          "id": "distract",
+          "type": "interact_npc",
+          "npcId": "butcher"
+        },
+        {
+          "id": "dig",
+          "type": "dig",
+          "spotId": "butcher_cellar"
+        },
+        {
+          "id": "carry",
+          "type": "fetch_item",
+          "itemId": "meat",
+          "deliverTo": "getaway"
+        }
+      ]
+    },
+    {
+      "id": "dog_show",
+      "name": "Dog Show Champion",
+      "description": "Perform the trick sequence in order.",
+      "difficulty": "hard",
+      "mode": "solo",
+      "maxPlayers": 1,
+      "xp": 180,
+      "bones": 90,
+      "suggestedTerritory": "r2_poodle",
+      "implemented": false,
+      "objectives": [
+        {
+          "id": "tricks",
+          "type": "trick_sequence",
+          "tricks": [
+            "sit",
+            "roll",
+            "shake",
+            "beg"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "storm_docks",
+      "name": "Storm the Docks",
+      "description": "Retrieve the package from the patrolled docks.",
+      "difficulty": "hard",
+      "mode": "solo",
+      "maxPlayers": 1,
+      "xp": 250,
+      "bones": 125,
+      "suggestedTerritory": "r4_rottweiler",
+      "implemented": false,
+      "objectives": [
+        {
+          "id": "package",
+          "type": "fetch_item",
+          "itemId": "package",
+          "deliverTo": "drop_point"
+        }
+      ]
+    },
+    {
+      "id": "search_rescue",
+      "name": "Search and Rescue",
+      "description": "Find the missing person by scent.",
+      "difficulty": "hard",
+      "mode": "solo",
+      "maxPlayers": 1,
+      "xp": 300,
+      "bones": 150,
+      "suggestedTerritory": "r3_labrador",
+      "implemented": false,
+      "objectives": [
+        {
+          "id": "trail",
+          "type": "sniff_follow",
+          "trailId": "missing_person_trail"
+        },
+        {
+          "id": "found",
+          "type": "interact_npc",
+          "npcId": "missing_person"
+        }
+      ]
+    },
+    {
+      "id": "turf_war",
+      "name": "Turf War",
+      "description": "Hold 3 poles for 3 minutes against other players.",
+      "difficulty": "hard",
+      "mode": "competitive",
+      "maxPlayers": 16,
+      "xp": 350,
+      "bones": 175,
+      "suggestedTerritory": "r5_akita",
+      "implemented": false,
+      "objectives": [
+        {
+          "id": "hold",
+          "type": "hold_zone",
+          "zoneIds": [
+            "pole_a",
+            "pole_b",
+            "pole_c"
+          ],
+          "holdSec": 180
+        }
+      ]
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 import { Client } from 'colyseus.js';
 import { HUB_LAYOUT, PROTOCOL_VERSION, districtAt } from '@dog/shared';
 import { createHuman } from '../../apps/server/src/humans';
-import { newRun, onBark, onCounter, onInteract, onDefeat, tickMission } from '../../apps/server/src/missionEngine';
+import { newRun, onBefriend, onBark, onCounter, onInteract, onDefeat, tickMission } from '../../apps/server/src/missionEngine';
 
 /** Run against: DOG_SHIELD_SECONDS=0 DOG_NPC_COUNT=0 PORT=2567 (humans are on by default). */
 const url = process.env.SERVER_URL ?? 'ws://localhost:2567';
@@ -35,6 +35,18 @@ const H = (role: any, x: number, z: number) => {
   check('greet: 3 different neighbors completes', !!e3.complete && e3.complete.xp === 25);
   const far = onInteract(newRun('greet_neighbors', 0), 100, 100, hs, 5000);
   check('greet: nobody in reach does nothing', !far.changed);
+}
+{
+  const run = newRun('x_friend_2', 0);
+  const a = H('neighbor', 0, 0), b = H('tourist', 1, 0), c = H('monk', 2, 0);
+  check('befriend: counts a new friend', onBefriend(run, a).changed && run.progress === 1);
+  onBefriend(run, a);
+  check('befriend: same person is not counted twice', run.progress === 1);
+  onBefriend(run, b);
+  const done = onBefriend(run, c);
+  check('befriend: 3 friends completes with XP', !!done.complete && done.complete.xp === 56, JSON.stringify(done.complete));
+  const mon = newRun('x_friend_9', 0);
+  check('befriend: role filter respected', !onBefriend(mon, a).changed && onBefriend(mon, c).changed);
 }
 {
   const hs = [H('mailman', 3, 3)];

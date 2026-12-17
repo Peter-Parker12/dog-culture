@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { ROAD_LINES, OUT_ROAD_W, WORLD_HALF, WORLD_LAYOUT, type BuildingDef, type Rect } from '@dog/shared';
+import { HUB_LAYOUT, MAP_BOUNDS, PARKS, ROADS, WATER_RECTS, type BuildingDef, type Road } from '@dog/shared';
 import { concreteTexture, cobbleTexture, facadeMaterial, grassTexture, gravelTexture, plainAsphalt, roadTexture, roofMaterial } from './textures';
 import { treeGeometry, vertexColorMaterial } from './props';
 
@@ -82,7 +82,7 @@ function chunked(parent: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.M
 }
 
 /** Every outskirt building as a few merged meshes. UVs are scaled so a facade tile stays ~6 m x 6.4 m. */
-function buildBlocks(parent: THREE.Object3D, list: BuildingDef[]) {
+export function buildBlocks(parent: THREE.Object3D, list: BuildingDef[]) {
   const sides = new Map<string, THREE.BufferGeometry[]>();
   const tops: THREE.BufferGeometry[] = [];
   const mats = new Map<string, THREE.Material>();
@@ -129,95 +129,143 @@ export interface OutskirtsHandle {
   update(dt: number, time: number): void;
 }
 
-export function buildOutskirts(ctx: OutskirtsCtx): OutskirtsHandle {
-  const { world, scene, flat, flatMat, repeated } = ctx;
-  const L = WORLD_LAYOUT;
-  const mid = (r: Rect) => [(r.minX + r.maxX) / 2, (r.minZ + r.maxZ) / 2] as const;
-  const wh = (r: Rect) => [r.maxX - r.minX, r.maxZ - r.minZ] as const;
+/** Roads of one class as one merged ribbon mesh: u across the carriageway, v along it (one texture tile per 16 m). */
+function ribbons(roads: Road[], yOf: (i: number) => number): THREE.BufferGeometry | null {
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+  roads.forEach((r, ri) => {
+    const pts: { x: number; z: number; d: number }[] = [];
+    let d = 0;
+    for (let i = 0; i + 1 < r.p.length; i += 2) {
+      if (i > 0) d += Math.hypot(r.p[i] - r.p[i - 2], r.p[i + 1] - r.p[i - 1]);
+      pts.push({ x: r.p[i], z: r.p[i + 1], d });
+    }
+    if (pts.length < 2) return;
+    const y = yOf(ri);
+    const hw = r.w / 2;
+    const base = pos.length / 3;
+    for (let i = 0; i < pts.length; i++) {
+      // Mitre-free normal: average of the neighbouring segment directions.
+      const a = pts[Math.max(0, i - 1)];
+      const b = pts[Math.min(pts.length - 1, i + 1)];
+      let dx = b.x - a.x;
+      let dz = b.z - a.z;
+      const l = Math.hypot(dx, dz) || 1;
+      dx /= l;
+      dz /= l;
+      const nx = -dz * hw;
+      const nz = dx * hw;
+      pos.push(pts[i].x + nx, y, pts[i].z + nz, pts[i].x - nx, y, pts[i].z - nz);
+      uv.push(0, pts[i].d / 16, 1, pts[i].d / 16);
+    }
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const k = base + i * 2;
+      idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+    }
+  });
+  if (!idx.length) return null;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
 
-  // ---- block floors: pavement in built-up cells, lawn in parks and gardens, tarmac at the port
-  const plazaMat = flatMat(cobbleTexture, 1, 0xcfc8b8);
-  for (const c of L.cells) {
-    const [cx, cz] = mid(c.rect);
-    const [w, d] = wh(c.rect);
-    if (c.kind === 'park' || c.kind === 'villa') flat(world, w, d, cx, cz, 0.009, flatMat(repeated(grassTexture, w / 7, d / 7), 1, c.kind === 'villa' ? 0xdfeec8 : 0xffffff));
-    else if (c.kind === 'port') flat(world, w, d, cx, cz, 0.009, flatMat(repeated(plainAsphalt, w / 8, d / 8), 1, 0xb0b0a8));
-    else if (c.kind === 'plaza') flat(world, w, d, cx, cz, 0.009, new THREE.MeshStandardMaterial({ map: repeated(cobbleTexture, w / 8, d / 8), roughness: 0.95 }));
-    else flat(world, w, d, cx, cz, 0.009, flatMat(repeated(concreteTexture, w / 4, d / 4), 1));
-  }
-  void plazaMat;
+/** Ground, streets, parks and water of real Ho Chi Minh City (OpenStreetMap). */
+export function buildCityGround(ctx: OutskirtsCtx): OutskirtsHandle {
+  const { world, flatMat } = ctx;
 
-  // ---- roads
-  for (const r of L.roads) {
-    const [cx, cz] = mid(r.rect);
-    const [w, d] = wh(r.rect);
-    const horizontal = w > d;
-    flat(world, w, d, cx, cz, 0.012, flatMat(repeated(roadTexture('street', horizontal), horizontal ? w / 16 : 1, horizontal ? 1 : d / 16), 2));
-  }
-  // junctions of the outer road grid (the city draws its own)
-  const crossAsphalt = flatMat(repeated(plainAsphalt, 2, 2), 3);
-  const CITY_LINES = [-75, 0, 75];
-  for (const x of ROAD_LINES) for (const z of ROAD_LINES) {
-    if (CITY_LINES.includes(x) && CITY_LINES.includes(z)) continue;
-    flat(world, OUT_ROAD_W, OUT_ROAD_W, x, z, 0.016, crossAsphalt);
+  // paved ground under everything
+  const w = MAP_BOUNDS.maxX - MAP_BOUNDS.minX + 80;
+  const d = MAP_BOUNDS.maxZ - MAP_BOUNDS.minZ + 80;
+  {
+    const t = ctx.repeated(concreteTexture, w / 4, d / 4);
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({ map: t, roughness: 1, color: 0xcfcabd }));
+    m.rotation.x = -Math.PI / 2;
+    m.position.set((MAP_BOUNDS.minX + MAP_BOUNDS.maxX) / 2, -0.03, (MAP_BOUNDS.minZ + MAP_BOUNDS.maxZ) / 2);
+    m.receiveShadow = true;
+    world.add(m);
   }
 
-  // ---- water
+  // streets: merged ribbons per class; bigger roads sit a hair higher so crossings do not z-fight
+  const classes: { match: (r: Road) => boolean; mat: THREE.Material; y: number }[] = [
+    { match: (r) => r.cls === 'pedestrian' || r.cls === 'living_street', mat: flatMat(cobbleTexture, 5, 0xd9d2c0), y: 0.014 },
+    { match: (r) => r.cls === 'residential' || r.cls === 'tertiary_link', mat: flatMat(plainAsphalt, 2), y: 0.016 },
+    { match: (r) => r.cls === 'tertiary', mat: flatMat(roadTexture('street', false), 2), y: 0.02 },
+    { match: (r) => r.cls === 'secondary' || r.cls === 'secondary_link', mat: flatMat(roadTexture('street', false), 3), y: 0.024 },
+    { match: (r) => r.cls === 'primary' || r.cls === 'primary_link', mat: flatMat(roadTexture('avenue', false), 4), y: 0.028 },
+    { match: (r) => r.cls === 'trunk' || r.cls === 'trunk_link', mat: flatMat(roadTexture('avenue', false), 5), y: 0.032 },
+  ];
+  for (const c of classes) {
+    const list = ROADS.filter(c.match);
+    const g = ribbons(list, (i) => c.y + (i % 5) * 0.0006);
+    if (!g) continue;
+    const mesh = new THREE.Mesh(g, c.mat);
+    mesh.receiveShadow = true;
+    world.add(mesh);
+  }
+
+  // parks
+  {
+    const grass = flatMat(grassTexture, 1, 0xdfeec8);
+    grass.side = THREE.DoubleSide;
+    const geos: THREE.BufferGeometry[] = [];
+    for (const p of PARKS) {
+      const pts: THREE.Vector2[] = [];
+      for (let i = 0; i + 1 < p.p.length; i += 2) pts.push(new THREE.Vector2(p.p[i], -p.p[i + 1]));
+      if (pts.length < 3) continue;
+      try {
+        const g = new THREE.ShapeGeometry(new THREE.Shape(pts));
+        const uv = g.getAttribute('uv') as THREE.BufferAttribute;
+        const pos = g.getAttribute('position') as THREE.BufferAttribute;
+        for (let i = 0; i < uv.count; i++) uv.setXY(i, pos.getX(i) / 7, pos.getY(i) / 7);
+        g.rotateX(-Math.PI / 2);
+        g.translate(0, 0.008, 0);
+        geos.push(g);
+      } catch {
+        /* degenerate polygon: skip */
+      }
+    }
+    if (geos.length) {
+      const mesh = new THREE.Mesh(mergeGeometries(geos, false)!, grass);
+      mesh.receiveShadow = true;
+      world.add(mesh);
+    }
+  }
+
+  // water (the Saigon River and the canals); bridges are gaps in it, so the roads show through
   const waterMats: THREE.MeshStandardMaterial[] = [];
-  const mkWater = (rx: number, ry: number, color = 0xaadcf0) => {
-    const t = repeated(waterTexture, rx, ry);
-    const m = new THREE.MeshStandardMaterial({ map: t, color, transparent: true, opacity: 0.88, roughness: 0.12, metalness: 0.15, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 });
+  {
+    const t = ctx.repeated(waterTexture, 1, 1);
+    const m = new THREE.MeshStandardMaterial({ map: t, color: 0xc9b184, transparent: true, opacity: 0.9, roughness: 0.12, metalness: 0.15 });
     waterMats.push(m);
-    return m;
-  };
-  const bankMat = flatMat(repeated(gravelTexture, 8, 8), 4, 0x9aa58a);
-  for (const w of L.water) {
-    for (const r of w.rects) {
-      const [cx, cz] = mid(r);
-      const [ww, dd] = wh(r);
-      flat(world, ww + 3, dd + 3, cx, cz, 0.02, bankMat);
-      flat(world, ww, dd, cx, cz, 0.026, mkWater(ww / 8, dd / 8, w.kind === 'river' || w.kind === 'brook' ? 0xc9b184 : 0xaadcf0)); // the Saigon River runs muddy
-    }
-    if (w.circle) {
-      const bank = new THREE.Mesh(new THREE.CircleGeometry(w.circle.r + 2.2, 48), bankMat);
-      bank.rotation.x = -Math.PI / 2;
-      bank.position.set(w.circle.x, 0.02, w.circle.z);
-      world.add(bank);
-      const pool = new THREE.Mesh(new THREE.CircleGeometry(w.circle.r, 48), mkWater(w.circle.r / 5, w.circle.r / 5));
-      pool.rotation.x = -Math.PI / 2;
-      pool.position.set(w.circle.x, 0.026, w.circle.z);
-      world.add(pool);
+    const geos = WATER_RECTS.map((r) => {
+      const g = new THREE.PlaneGeometry(r.maxX - r.minX, r.maxZ - r.minZ);
+      const uv = g.getAttribute('uv') as THREE.BufferAttribute;
+      const pos = g.getAttribute('position') as THREE.BufferAttribute;
+      const cx = (r.minX + r.maxX) / 2;
+      const cz = (r.minZ + r.maxZ) / 2;
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, (pos.getX(i) + cx) / 8, (-pos.getY(i) + cz) / 8);
+      g.rotateX(-Math.PI / 2);
+      g.translate(cx, 0.01, cz);
+      return g;
+    });
+    if (geos.length) {
+      const mesh = new THREE.Mesh(mergeGeometries(geos, false)!, m);
+      mesh.receiveShadow = true;
+      world.add(mesh);
     }
   }
 
-  // ---- bridges (concrete and asphalt, with railings)
-  const railMat = new THREE.MeshStandardMaterial({ color: 0xb9b6ae, roughness: 0.9 });
-  for (const b of L.bridges) {
-    const [cx, cz] = mid(b.rect);
-    const [w, d] = wh(b.rect);
-    const alongX = b.axis === 'x';
-    const asphalt = flatMat(repeated(roadTexture('street', alongX), alongX ? w / 16 : 1, alongX ? 1 : d / 16), 5);
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(w, 0.1, d), [railMat, railMat, asphalt, railMat, railMat, railMat]);
-    deck.position.set(cx, 0.0, cz);
-    deck.receiveShadow = true;
-    world.add(deck);
-    for (const side of [-1, 1]) {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(alongX ? w : 0.25, 0.9, alongX ? 0.25 : d), railMat);
-      rail.position.set(alongX ? cx : cx + side * (w / 2 - 0.12), 0.5, alongX ? cz + side * (d / 2 - 0.12) : cz);
-      rail.castShadow = true;
-      world.add(rail);
-    }
-  }
+  // buildings: merged facade meshes
+  buildBlocks(world, HUB_LAYOUT.buildings);
 
-  // ---- merged buildings: one mesh per facade material, plus one roof mesh
-  buildBlocks(world, L.buildings);
-
-  // ---- trees (chunked so they cull and shadow-cull)
+  // trees (chunked so they cull and shadow-cull)
   for (const v of [0, 1, 2]) {
-    chunked(world, treeGeometry(v), vertexColorMaterial, L.trees.filter((t) => t.variant === v).map((t) => ({ x: t.x, z: t.z, s: t.s })));
+    chunked(world, treeGeometry(v), vertexColorMaterial, HUB_LAYOUT.trees.filter((t) => t.variant === v).map((t) => ({ x: t.x, z: t.z, s: 0.85 + ((t.x * 7.3 + t.z * 3.1) % 1 + 1) % 1 * 0.45, rot: t.rot })));
   }
-  chunked(world, treeGeometry(0), vertexColorMaterial, L.borderTrees.map((t) => ({ x: t.x, z: t.z, s: t.s * 1.3 })), 150, false);
-  void WORLD_HALF;
   void gravelTexture;
 
   return {

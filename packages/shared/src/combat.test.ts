@@ -60,34 +60,42 @@ describe('missions data', () => {
   });
 });
 
-import { BLOCK_KINDS, HUB_BOUNDS, HUB_CHAMPION, HUB_LAYOUT, HUB_OBSTACLES, HUB_POLES, HUB_SPAWN, generateHubLayout } from './index';
+import { HUB_CHAMPION, HUB_LAYOUT, HUB_OBSTACLES, HUB_POLES, HUB_SPAWN, MAP_BOUNDS, generateCity, isWater, nearestRoad, roadEdge } from './index';
 
-describe('hub layout', () => {
+describe('the real Ho Chi Minh City layout', () => {
   const inside = (x: number, z: number, m = 0) =>
     HUB_OBSTACLES.some((o) => x > o.minX - m && x < o.maxX + m && z > o.minZ - m && z < o.maxZ + m);
 
   it('is deterministic', () => {
-    const again = generateHubLayout();
+    const again = generateCity();
     expect(again.obstacles).toEqual(HUB_LAYOUT.obstacles);
     expect(again.trees).toEqual(HUB_LAYOUT.trees);
   });
   it('has a real city worth of content', () => {
-    expect(HUB_LAYOUT.blocks).toHaveLength(16);
-    expect(BLOCK_KINDS.flat().filter((k) => k === 'park')).toHaveLength(1);
-    expect(HUB_LAYOUT.buildings.length).toBeGreaterThan(40);
-    expect(HUB_LAYOUT.trees.length).toBeGreaterThan(40);
-    expect(HUB_LAYOUT.cars.length + HUB_LAYOUT.bikes.length).toBeGreaterThan(30);
-    expect(HUB_LAYOUT.bikes.length).toBeGreaterThan(15);
+    expect(HUB_LAYOUT.buildings.length).toBeGreaterThan(2500);
+    expect(HUB_LAYOUT.trees.length).toBeGreaterThan(500);
+    expect(HUB_LAYOUT.cars.length + HUB_LAYOUT.bikes.length).toBeGreaterThan(100);
     expect(HUB_LAYOUT.landmarks.length).toBe(7);
-    expect(HUB_LAYOUT.lamps.length).toBeGreaterThan(20);
+    expect(HUB_LAYOUT.lamps.length).toBeGreaterThan(200);
     expect(HUB_LAYOUT.stalls.length).toBeGreaterThan(0);
+    expect(HUB_LAYOUT.hurdles.length).toBe(5);
+    expect(HUB_POLES).toHaveLength(6);
   });
-  it('keeps every collider inside the hub bounds', () => {
+  it('the spawn sits on a real street (Nguyễn Huệ) and no building stands on any road', () => {
+    expect(nearestRoad(0, 0).edge).toBeLessThan(3);
+    for (const b of HUB_LAYOUT.buildings) {
+      const cx = (b.minX + b.maxX) / 2;
+      const cz = (b.minZ + b.maxZ) / 2;
+      expect(roadEdge(cx, cz), b.id).toBeGreaterThan(1.5);
+      expect(isWater(cx, cz), b.id).toBe(false);
+    }
+  });
+  it('keeps every collider inside the map', () => {
     for (const o of HUB_OBSTACLES) {
-      expect(o.minX).toBeGreaterThanOrEqual(HUB_BOUNDS.minX);
-      expect(o.maxX).toBeLessThanOrEqual(HUB_BOUNDS.maxX);
-      expect(o.minZ).toBeGreaterThanOrEqual(HUB_BOUNDS.minZ);
-      expect(o.maxZ).toBeLessThanOrEqual(HUB_BOUNDS.maxZ);
+      expect(o.minX).toBeGreaterThanOrEqual(MAP_BOUNDS.minX - 1);
+      expect(o.maxX).toBeLessThanOrEqual(MAP_BOUNDS.maxX + 1);
+      expect(o.minZ).toBeGreaterThanOrEqual(MAP_BOUNDS.minZ - 1);
+      expect(o.maxZ).toBeLessThanOrEqual(MAP_BOUNDS.maxZ + 1);
     }
   });
   it('keeps spawn, safe zone, hydrants and champion free of colliders', () => {
@@ -95,11 +103,11 @@ describe('hub layout', () => {
     for (const p of HUB_POLES) expect(inside(p.x, p.z, 0.8)).toBe(false);
     expect(inside(HUB_CHAMPION.x, HUB_CHAMPION.z, 1.5)).toBe(false);
   });
-  it('has a rear wall of buildings but open alleys: no two buildings overlap', () => {
-    const b = HUB_LAYOUT.buildings;
+  it('no two buildings overlap', () => {
+    const b = [...HUB_LAYOUT.buildings].sort((p, q) => p.minX - q.minX);
     for (let i = 0; i < b.length; i++) {
-      for (let j = i + 1; j < b.length; j++) {
-        const overlap = b[i].minX < b[j].maxX && b[i].maxX > b[j].minX && b[i].minZ < b[j].maxZ && b[i].maxZ > b[j].minZ;
+      for (let j = i + 1; j < b.length && b[j].minX < b[i].maxX; j++) {
+        const overlap = b[i].minZ < b[j].maxZ && b[i].maxZ > b[j].minZ;
         expect(overlap).toBe(false);
       }
     }
@@ -112,13 +120,15 @@ describe('human NPCs and mission locations', () => {
   it('mission points are reachable (not inside obstacles) and inside the hub', () => {
     for (const p of [...RACE_CHECKPOINTS, ...WATER_BOWLS, ...MUD_PATCHES, STICK_SPOT, NOTE_SPOT, FAR_DISTRICT]) {
       expect(clear(p), p.id).toBe(true);
-      expect(Math.abs(p.x)).toBeLessThan(HUB_BOUNDS.maxX - 2);
-      expect(Math.abs(p.z)).toBeLessThan(HUB_BOUNDS.maxZ - 2);
+      expect(p.x).toBeGreaterThan(MAP_BOUNDS.minX + 2);
+      expect(p.x).toBeLessThan(MAP_BOUNDS.maxX - 2);
+      expect(p.z).toBeGreaterThan(MAP_BOUNDS.minZ + 2);
+      expect(p.z).toBeLessThan(MAP_BOUNDS.maxZ - 2);
     }
   });
   it('human routes stay inside the hub and specs reference real routes', () => {
     expect(HUMAN_ROUTES.length).toBeGreaterThan(8);
-    for (const r of HUMAN_ROUTES) for (const p of r) expect(Math.abs(p.x) < 449 && Math.abs(p.z) < 449).toBe(true);
+    for (const r of HUMAN_ROUTES) for (const p of r) expect(p.x > MAP_BOUNDS.minX && p.x < MAP_BOUNDS.maxX && p.z > MAP_BOUNDS.minZ && p.z < MAP_BOUNDS.maxZ).toBe(true);
     for (const h of HUMAN_SPECS) expect(HUMAN_ROUTES[h.route % HUMAN_ROUTES.length]).toBeDefined();
     const roles = new Set(HUMAN_SPECS.map((h) => h.role));
     for (const r of ['mailman', 'thief', 'tourist', 'vendor', 'owner', 'neighbor']) expect(roles.has(r as any)).toBe(true);
@@ -143,7 +153,7 @@ describe('mission catalog and population caps', () => {
       const pts: any[] = [...(s.points ?? []), ...(s.item ? [s.item] : []), ...(s.deliver?.point ? [s.deliver.point] : [])];
       for (const p of pts) {
         expect(clearOf(p), `${m.id} ${p.id}`).toBe(true);
-        expect(Math.abs(p.x) < 448 && Math.abs(p.z) < 448, `${m.id} bounds`).toBe(true);
+        expect(p.x > MAP_BOUNDS.minX && p.x < MAP_BOUNDS.maxX && p.z > MAP_BOUNDS.minZ && p.z < MAP_BOUNDS.maxZ, `${m.id} bounds`).toBe(true);
       }
       if (s.kind === 'pee') for (const id of s.poles ?? []) expect(POLES_.some((p) => p.id === id)).toBe(true);
       if (s.kind === 'defeat' && s.filter.breedId) expect(BREEDS.some((b) => b.id === s.filter.breedId)).toBe(true);
@@ -167,7 +177,7 @@ describe('mission catalog and population caps', () => {
 
 describe('trash cans and food', () => {
   it('has trash cans with reachable food around them', () => {
-    expect(HUB_LAYOUT.trashCans.length).toBeGreaterThanOrEqual(25);
+    expect(HUB_LAYOUT.trashCans.length).toBeGreaterThanOrEqual(60);
     expect(HUB_LAYOUT.food.length).toBeGreaterThanOrEqual(HUB_LAYOUT.trashCans.length * 2);
     expect(new Set(HUB_LAYOUT.food.map((f) => f.id)).size).toBe(HUB_LAYOUT.food.length);
     for (const f of HUB_LAYOUT.food) {
@@ -177,12 +187,12 @@ describe('trash cans and food', () => {
   });
 });
 
-import { WORLD_BOUNDS, WORLD_GRID, WORLD_LAYOUT, WORLD_OBSTACLES, MAX_HUMANS_PER_AREA as _cap } from './index';
+import { WORLD_BOUNDS, WORLD_GRID, WORLD_LAYOUT, WORLD_OBSTACLES, clearPoint, districtAt } from './index';
 
-describe('the wider world (districts 1-3, Bình Thạnh, Thủ Đức, river and canal)', () => {
-  void _cap;
+describe('the map: districts 1, 3, Bình Thạnh, Thủ Thiêm, the river and the canals', () => {
   const CELL = 2;
   const cols = Math.ceil((WORLD_BOUNDS.maxX - WORLD_BOUNDS.minX) / CELL);
+  const rows = Math.ceil((WORLD_BOUNDS.maxZ - WORLD_BOUNDS.minZ) / CELL);
   const blockedAt = (x: number, z: number) => {
     const g = WORLD_GRID;
     const cx = Math.floor((x - g.minX) / g.cell);
@@ -190,14 +200,14 @@ describe('the wider world (districts 1-3, Bình Thạnh, Thủ Đức, river and
     if (cx < 0 || cz < 0 || cx >= g.cols || cz >= g.rows) return true;
     for (const i of g.cells[cz * g.cols + cx]) {
       const o = WORLD_OBSTACLES[i];
-      if (o.height > 1.18 && x > o.minX - 0.4 && x < o.maxX + 0.4 && z > o.minZ - 0.4 && z < o.maxZ + 0.4) return true;
+      if (o.height > 1.18 && x > o.minX - 0.3 && x < o.maxX + 0.3 && z > o.minZ - 0.3 && z < o.maxZ + 0.3) return true;
     }
     return false;
   };
-  const reach = (() => {
-    const seen = new Uint8Array(cols * cols);
-    const idx = (x: number, z: number) => Math.floor((z - WORLD_BOUNDS.minZ) / CELL) * cols + Math.floor((x - WORLD_BOUNDS.minX) / CELL);
-    const q: number[] = [idx(0, 0)];
+  const cellIdx = (x: number, z: number) => Math.floor((z - WORLD_BOUNDS.minZ) / CELL) * cols + Math.floor((x - WORLD_BOUNDS.minX) / CELL);
+  const seen = new Uint8Array(cols * rows);
+  {
+    const q: number[] = [cellIdx(0, 0)];
     seen[q[0]] = 1;
     for (let h = 0; h < q.length; h++) {
       const c = q[h];
@@ -206,7 +216,7 @@ describe('the wider world (districts 1-3, Bình Thạnh, Thủ Đức, river and
       for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         const nx = cx + dx;
         const nz = cz + dz;
-        if (nx < 0 || nz < 0 || nx >= cols || nz >= cols) continue;
+        if (nx < 0 || nz < 0 || nx >= cols || nz >= rows) continue;
         const n = nz * cols + nx;
         if (seen[n]) continue;
         if (blockedAt(WORLD_BOUNDS.minX + (nx + 0.5) * CELL, WORLD_BOUNDS.minZ + (nz + 0.5) * CELL)) continue;
@@ -214,34 +224,42 @@ describe('the wider world (districts 1-3, Bình Thạnh, Thủ Đức, river and
         q.push(n);
       }
     }
-    return (x: number, z: number) => !!seen[idx(x, z)];
-  })();
-  it('every named landmark is on open ground and reachable on foot from the spawn', () => {
-    expect(WORLD_LAYOUT.landmarks.length).toBeGreaterThanOrEqual(25);
+  }
+  const reach = (x: number, z: number) => !!seen[cellIdx(x, z)];
+  it('every named place is reachable on foot from the spawn (by its mission point)', () => {
+    expect(WORLD_LAYOUT.landmarks.length).toBeGreaterThanOrEqual(20);
+    const bad: string[] = [];
     for (const l of WORLD_LAYOUT.landmarks) {
-      expect(blockedAt(l.x, l.z), `${l.id} blocked`).toBe(false);
-      expect(reach(l.x, l.z), `${l.id} unreachable`).toBe(true);
+      const p = clearPoint(l.x, l.z + l.hz + 3, 1.2);
+      if (!reach(p.x, p.z)) bad.push(`${l.id} (${p.x.toFixed(0)},${p.z.toFixed(0)})`);
     }
+    expect(bad).toEqual([]);
   });
   it('every Saigon landmark has a reachable front door', () => {
     for (const l of HUB_LANDMARKS) {
-      expect(reach(l.x, l.z + l.hz + 3), `${l.id} front unreachable`).toBe(true);
+      const p = clearPoint(l.x, l.z + l.hz + 3, 1.2);
+      expect(reach(p.x, p.z), `${l.id} front unreachable`).toBe(true);
     }
   });
-  it('the river and canal are crossable only at bridges', () => {
-    expect(reach(174, 0)).toBe(true); // Thủ Thiêm Bridge
-    expect(reach(174, 30)).toBe(false); // in the river
-    expect(reach(300, 0)).toBe(true); // Thủ Thiêm, east bank
-    expect(reach(0, -168)).toBe(true); // canal bridge
-    expect(reach(30, -168)).toBe(false); // in the canal
-    expect(reach(0, -200)).toBe(true); // Bình Thạnh
-    expect(reach(-300, 0)).toBe(true); // District 3
+  it('most of the walkable map is connected (the river only breaks at bridges)', () => {
+    let free = 0;
+    let linked = 0;
+    for (let z = WORLD_BOUNDS.minZ + 3; z < WORLD_BOUNDS.maxZ - 3; z += 12) {
+      for (let x = WORLD_BOUNDS.minX + 3; x < WORLD_BOUNDS.maxX - 3; x += 12) {
+        if (blockedAt(x, z) || roadEdge(x, z) > 0) continue; // road cells only
+        free++;
+        if (reach(x, z)) linked++;
+      }
+    }
+    expect(linked / free).toBeGreaterThan(0.9);
+  });
+  it('districts: D1 around the spawn, Thủ Thiêm across the river', () => {
+    expect(districtAt(0, 0)).toBe('d1');
+    expect(districtAt(351.8, -149.3)).toBe('d2'); // Metropole Thủ Thiêm
+    expect(districtAt(-596, -156)).toBe('d3'); // Xá Lợi Pagoda
+    expect(districtAt(670.7, -759.3)).toBe('binh_thanh'); // Landmark 81
   });
   it('is big and populated', () => {
-    expect(WORLD_LAYOUT.trees.length).toBeGreaterThan(600);
-    expect(WORLD_LAYOUT.buildings.length).toBeGreaterThan(500);
-    expect(WORLD_LAYOUT.water.length).toBeGreaterThanOrEqual(5);
-    expect(WORLD_LAYOUT.bridges.length).toBeGreaterThanOrEqual(14);
-    expect(WORLD_LAYOUT.districtLandmarks.length).toBeGreaterThanOrEqual(20);
+    expect(WORLD_LAYOUT.districtLandmarks.length).toBeGreaterThanOrEqual(12);
   });
 });

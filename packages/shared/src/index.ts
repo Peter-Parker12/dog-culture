@@ -8,6 +8,7 @@ export * from './dominance';
 export * from './protocol';
 export * from './combat';
 export * from './mission';
+export * from './geo';
 export * from './hubLayout';
 export * from './missionWorld';
 export * from './missionSpecs';

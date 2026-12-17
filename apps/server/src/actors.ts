@@ -39,6 +39,9 @@ export interface PlayerActor extends Actor {
   mission: MissionRun | null;
   /** Mission ids this player has completed (this session). */
   completed: Set<string>;
+  /** Talks (K) so far per person; a person becomes a friend after FRIEND_TALKS. */
+  talks: Map<string, number>;
+  friends: Set<string>;
   /** Input flag: sprinted during the last movement update. */
   sprinted?: boolean;
 }

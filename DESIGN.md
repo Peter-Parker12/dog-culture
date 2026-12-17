@@ -714,20 +714,31 @@ New roles `camper`, `trekker`, `farmer` have their own outfits and appear in gre
 - Motorbikes everywhere: parked rows along kerbs (`layout.bikes`) and 16 moving bikes (+8 cars) in traffic, with helmeted riders, sometimes two up. Same damage rule as cars.
 - Paw Creek is now the Saigon River (bridge: Thủ Thiêm Bridge); the city zone banner is "Sài Gòn · District 1".
 
-## Ho Chi Minh City map (Districts 1, 2, 3 and Bình Thạnh)
+## Real Ho Chi Minh City map (OpenStreetMap)
 
-Replaces the earlier forest, suburbs and countryside. World is still +/-450 m; the road grid has a 75 m pitch (`ROAD_LINES` in `outskirts.ts`) and continues the hub's three roads.
+The grid worlds above were replaced by the real street network of central Ho Chi Minh City: Districts 1 and 3, Bình Thạnh, Thủ Thiêm (District 2) and slices of Phú Nhuận, 4 and 10. Map data © OpenStreetMap contributors, ODbL (credit shown bottom-right in game).
 
-| Area | Where | Landmarks |
-|---|---|---|
-| District 1 (hub) | centre | Bến Thành Market, Notre-Dame, Post Office, Independence Palace, Bitexco, Opera House, City Hall, Nguyễn Huệ plaza |
-| District 3 | west | War Remnants Museum, Turtle Lake, Xá Lợi and Vĩnh Nghiêm pagodas, Tân Định Church |
-| Bình Thạnh | north, across the Thị Nghè canal | Landmark 81, Vinhomes Central Park, Saigon Pearl, Bà Chiểu Market, Lăng Ông, Văn Thánh Park, Saigon Zoo, Bình Quới |
-| District 2 / Thủ Đức | east, across the Saigon River | Thảo Điền villas, Masteri, Thủ Thiêm Eco Park, Tunnel, Sala, Metropole, Cát Lái Port |
-| Saigon riverside | south | Dragon House Wharf, Ba Son, Bạch Đằng promenade, Khánh Hội port |
+- **Pipeline** (`tools/mapgen/build_hcm.py`, python3 stdlib): turns raw Overpass extracts into `packages/shared/src/data/hcm.json`: roads (class, width, name, bridge, one-way), water polygons, canals, parks, district polygons (Nominatim) and ~29 curated landmarks. 1 game metre = **3 real metres** (`SCALE`); road widths are game metres (trunk 18, primary 15, secondary 12, tertiary 9.5, residential 7, Nguyễn Huệ 26).
+- **Origin**: (0, 0) is the Nguyễn Huệ walking street, so spawn, plaza, fountain and safe zone (r 12) are there. Map bounds are asymmetric (`MAP_BOUNDS`, about x -710..1275, z -1297..534).
+- `geo.ts`: loads the JSON, spatial road index (`nearestRoad`, `roadEdge`), 2 m water raster (`isWater`, `WATER_RECTS`; bridges are roads carved out of the water, so the river can only be crossed on them), park raster, district raster (`districtAt`; D2 = east of the wide river).
+- `city.ts` (`generateCity`, deterministic): landmarks nudged onto free ground with a lane kept clear to the nearest street; six hydrants in 60-degree sectors ~70 m out; rough boxy buildings (axis-aligned, ~6,000, tube/shop/house/glass/warehouse by district) that slide up to the kerb and never stand on a road; park trees, statue and agility course in the nearest park with room; street trees, lamps, hydrants, parked bikes and cars; plaza benches and fountain; Bến Thành stalls; trash cans with food around the centre.
+- `hubLayout.ts` / `outskirts.ts` are now thin adapters (`HUB_LAYOUT`, `WORLD_LAYOUT`, `WORLD_OBSTACLES`, `WORLD_GRID`, `zoneAt`), so old imports still work.
+- People (`missionWorld.ts`): kerb walks along real streets, cut to one district; caps unchanged (50 per district). Specials: mailman, thief, vendors by Bến Thành, tourists near the plaza, stick owner by the park; monks, students and tourists loop round pagodas, museums, markets.
+- Traffic: `VehicleSpec` follows the right-hand lane of a real street (`path`, `len`) and wraps; two-way streets get a lane each way; cap 30 per district. Car hits use an oriented 4.4 x 2 m box.
+- Missions: "Explore <street>" uses 16 real named streets; landmark visits use `clearPoint`; hydrant-pair missions are named by compass direction. Befriend missions (below) are new.
+- Client: `world/outskirts.ts` `buildCityGround` draws streets as merged ribbons per class, parks as shapes, water as merged quads, buildings merged; shop details only within 300 m of spawn. The sky, sun and clouds follow the player. The minimap is a 1.25 px/m pre-render of roads, parks, water, buildings.
+- Server: `Encoder.BUFFER_SIZE` raised to 512 KB (about 300 synced entities no longer fit in the 8 KB default).
+- Known limits: buildings are axis-aligned so diagonal blocks look gappy; building heights and shapes are invented; the Vĩnh Nghiêm Pagoda position is approximate; no interest management; nothing here has been checked by eye in a browser (only top-down plots of the generated data).
 
-- 128 blocks (`layout.cells`: tube, mid, tower, villa, park, port, plaza), ~1,150 outskirt buildings rendered as merged meshes, ~1,800 trees, 16 bridges over the river and canal.
-- Landmarks are `layout.districtLandmarks` (collider + client builder per `kind` in `world/landmarks.ts`). Each has a mission point (`layout.landmarks`) and a "Journey" mission; each district has a Grand Tour mission.
-- People: roles `monk` (pagodas), `student`, `driver` (xe ôm) replace campers, trekkers and farmers. Cap 50 per district (`humanZoneOf`).
-- Traffic: 106 vehicles, cap 30 per district, each spec has its own road stretch (`min`/`max`).
-- No interest management yet: every client receives every person and vehicle (about 260 moving entities).
+## Friends (talk to people)
+
+Pressing K near a person always counts as a talk, whatever mission is active. The third talk to the same person makes them a friend: +10 XP (`FRIEND_XP`), a notice and a name in `p.friends` (per session). `befriend` missions (12 of them, "Make a Friend" ... "Everybody Knows Your Name", plus role-specific ones) count new friends made while they are active and pay the mission XP on top.
+
+## Performance notes (load and play)
+
+- Loading screen (`#loading`) paints first; `main.ts` is imported after a frame, shaders are precompiled, and the screen lifts once the room is joined.
+- The server compresses text assets (brotli/gzip, cached in memory): the game bundle is ~178 KB over the wire instead of 750 KB.
+- Remote people, cars and dogs only get meshes within 150 m of the player (dropped beyond 185 m); everything else is just a position. Human meshes share geometry, materials and label textures.
+- Static city detail (doors, awnings, signs) and all building walls are merged per material; outskirts ground, roads and junctions are merged too.
+- The minimap only draws dots within 120 m.
+- Still missing: server-side interest management (every client receives every entity).

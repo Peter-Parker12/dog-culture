@@ -56,7 +56,7 @@ import {
 } from '@dog/shared';
 import { DogState, RegionState } from '@dog/shared/schema';
 import type { Actor, NpcActor, PlayerActor } from './actors';
-import { BARK_REACH_M, canStart, newRun, onBark, onDefeat, onInteract, pointsFor, targetRole, tickMission, tryPee, type MissionEvent } from './missionEngine';
+import { BARK_REACH_M, FRIEND_TALKS, FRIEND_XP, INTERACT_REACH_M, canStart, newRun, onBark, onBefriend, onDefeat, onInteract, pointsFor, targetRole, tickMission, tryPee, type MissionEvent } from './missionEngine';
 import { spawnVehicles, stepVehicle, VEHICLE_RADIUS, type VehicleActor } from './vehicles';
 import { onCounter } from './missionEngine';
 import { spawnAllHumans, stepHuman, syncHuman, type HumanActor } from './humans';
@@ -196,6 +196,8 @@ export class RegionRoom extends Room<RegionState> {
       progress: { breedId: breed.id, xp: 0, dominanceWins: 0 },
       recent: [],
       lostTo: new Map(),
+      talks: new Map(),
+      friends: new Set(),
       peeReadyAt: 0,
       mission: newRun(),
       completed: new Set(),
@@ -519,10 +521,51 @@ export class RegionRoom extends Room<RegionState> {
     this.broadcast(S2C.food, { eaten: [...this.eatenFood.keys()] });
   }
 
+  /** K near a person: every talk counts toward friendship, whatever mission is active. */
+  private talkToNearest(p: PlayerActor, now: number): boolean {
+    let best: HumanActor | null = null;
+    let bd = INTERACT_REACH_M;
+    for (const h of this.humans.values()) {
+      const d = Math.hypot(h.x - p.move.x, h.z - p.move.z);
+      if (d <= bd) {
+        best = h;
+        bd = d;
+      }
+    }
+    if (!best) return false;
+    const h = best;
+    h.reactUntil = now + 2500;
+    h.yaw = Math.atan2(p.move.x - h.x, p.move.z - h.z);
+    syncHuman(h);
+    if (p.friends.has(h.id)) {
+      p.client.send(S2C.say, { humanId: h.id, text: `"${h.dog.name}: Good to see you again, friend!"` });
+      return true;
+    }
+    const n = (p.talks.get(h.id) ?? 0) + 1;
+    p.talks.set(h.id, n);
+    if (n < FRIEND_TALKS) {
+      p.client.send(S2C.say, { humanId: h.id, text: `"Hello there!" (friendship ${n}/${FRIEND_TALKS})` });
+      return true;
+    }
+    p.friends.add(h.id);
+    p.client.send(S2C.say, { humanId: h.id, text: '"We\'re friends now!"' });
+    this.notice(p, `New friend! ${h.dog.name} (${p.friends.size} friends)`);
+    p.client.send(S2C.xp, { amount: FRIEND_XP, reason: 'new friend' });
+    this.applyProgress(p, addXp(p.progress, FRIEND_XP));
+    if (p.mission) this.applyMissionEvent(p, onBefriend(p.mission, h));
+    return true;
+  }
+
   private missionAction(p: PlayerActor, kind: 'interact' | 'bark') {
     const now = Date.now();
-    if (!p.mission) return this.notice(p, 'No active mission. Press M to pick one.');
     const humans = [...this.humans.values()];
+    if (kind === 'interact') {
+      const talked = this.talkToNearest(p, now);
+      // Mission-specific K actions (greet, pose, deliver) still run when a mission is active.
+      if (!p.mission) return talked ? undefined : this.notice(p, 'Walk up to a person and press K to talk. Three talks make a friend.');
+      if (p.mission.spec.kind === 'befriend') return;
+    }
+    if (!p.mission) return this.notice(p, 'No active mission. Press M to pick one.');
     const ev =
       kind === 'interact'
         ? onInteract(p.mission, p.move.x, p.move.z, humans, now)
@@ -604,20 +647,24 @@ export class RegionRoom extends Room<RegionState> {
         if (a.move.y > 1.4) continue; // jumped clear
         const reach = VEHICLE_RADIUS + 0.35 * scaleOf(a);
         if (Math.abs(a.move.x - v.x) > reach + 2 || Math.abs(a.move.z - v.z) > reach + 2) continue;
-        // Car footprint is a long box along its driving axis (4.4 x 2 m).
-        const alongX = v.spec.axis === 'x';
-        const hx = (alongX ? 2.2 : 1) + 0.35 * scaleOf(a);
-        const hz = (alongX ? 1 : 2.2) + 0.35 * scaleOf(a);
-        if (Math.abs(a.move.x - v.x) > hx || Math.abs(a.move.z - v.z) > hz) continue;
+        // Car footprint: a 4.4 x 2 m box along its heading.
+        const dx = a.move.x - v.x;
+        const dz = a.move.z - v.z;
+        const sn = Math.sin(v.yaw);
+        const cs = Math.cos(v.yaw);
+        const fwd = dx * sn + dz * cs;
+        const side = dx * cs - dz * sn;
+        const r = 0.35 * scaleOf(a);
+        if (Math.abs(fwd) > 2.2 + r || Math.abs(side) > 1 + r) continue;
         if ((v.hitUntil.get(a.id) ?? 0) > now) continue;
         v.hitUntil.set(a.id, now + 1500);
         const dmg = Math.round(a.dog.maxHp * VEHICLE_DAMAGE_FRAC);
         a.dog.hp = Math.max(0, a.dog.hp - dmg);
         a.lastDamagedAt = now;
         // Knock the dog sideways off the road lane.
-        const side = alongX ? Math.sign(a.move.z - v.z) || 1 : Math.sign(a.move.x - v.x) || 1;
-        if (alongX) a.move.z += side * 2.2;
-        else a.move.x += side * 2.2;
+        const push = (Math.sign(side) || 1) * 2.4;
+        a.move.x += cs * push;
+        a.move.z -= sn * push;
         this.broadcast(S2C.hit, { attackerId: v.id, targetId: a.id, damage: dmg, hp: a.dog.hp });
         this.notice(a, 'Watch out for cars!');
         if (a.dog.hp <= 0) this.defeat(a, now);

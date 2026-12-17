@@ -1,15 +1,11 @@
 import * as THREE from 'three';
 import {
   FOUNTAIN,
-  WORLD_LAYOUT,
-  HUB_BOUNDS,
   HUB_LAYOUT,
   HUB_POLES,
   HUB_SAFE_ZONES,
   PARK_CENTER,
   PLAZA_RADIUS,
-  ROADS_X,
-  ROADS_Z,
   type BuildingDef,
   type PropPoint,
   type Rect,
@@ -133,19 +129,44 @@ const stepMat = new THREE.MeshStandardMaterial({ color: 0xa9a59c, roughness: 1 }
 const rollDoorMat = new THREE.MeshStandardMaterial({ color: 0x7d8a92, roughness: 0.6, metalness: 0.3 });
 const tileRoofMats = [0x9a4a36, 0x7a5236, 0x5d6b78].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.9, flatShading: true }));
 
+const signMats = new Map<string, THREE.MeshStandardMaterial>();
+const signMat = (text: string, tint: number) => {
+  const k = `${text}|${tint}`;
+  let m = signMats.get(k);
+  if (!m) signMats.set(k, (m = new THREE.MeshStandardMaterial({ map: signTexture(text, tint), roughness: 0.7 })));
+  return m;
+};
+
+/** Bakes every plain mesh under `group` into one mesh per material (thousands of draw calls become dozens). */
+function mergeStatic(group: THREE.Group) {
+  group.updateMatrixWorld(true);
+  const by = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  const gone: THREE.Mesh[] = [];
+  group.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || (m as THREE.InstancedMesh).isInstancedMesh || Array.isArray(m.material)) return;
+    const g = m.geometry.clone();
+    g.applyMatrix4(m.matrixWorld);
+    (by.get(m.material) ?? by.set(m.material, []).get(m.material)!).push(g);
+    gone.push(m);
+  });
+  for (const m of gone) m.parent!.remove(m);
+  for (const [mat, geos] of by) {
+    const merged = mergeGeometries(geos, false);
+    if (!merged) continue;
+    const mesh = new THREE.Mesh(merged, mat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+}
+
 function buildBuilding(parent: THREE.Object3D, b: BuildingDef, rim: Inst[], units: Inst[], tanks: Inst[]) {
   const w = b.maxX - b.minX;
   const d = b.maxZ - b.minZ;
   const h = b.height;
   const cx = (b.minX + b.maxX) / 2;
   const cz = (b.minZ + b.maxZ) / 2;
-  const sideMat = facadeMaterial(b.style, b.tint, d, b.floors);
-  const faceMat = facadeMaterial(b.style, b.tint, w, b.floors);
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), [sideMat, sideMat, roofMaterial, roofMaterial, faceMat, faceMat]);
-  mesh.position.set(cx, h / 2, cz);
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  parent.add(mesh);
 
   // Entrance group in the building's local frame: +z points out into the street.
   const [ox, oz] = OUT[b.front];
@@ -171,7 +192,7 @@ function buildBuilding(parent: THREE.Object3D, b: BuildingDef, rim: Inst[], unit
     awning.rotation.x = 0.32;
     if (b.sign) {
       const sw = Math.min(fw * 0.7, 6.5);
-      add(new THREE.Mesh(new THREE.BoxGeometry(sw, 0.7, 0.14), new THREE.MeshStandardMaterial({ map: signTexture(b.sign, b.tint), roughness: 0.7 })), 0, Math.min(3.65, h - 0.4), 0.08);
+      add(new THREE.Mesh(new THREE.BoxGeometry(sw, 0.7, 0.14), signMat(b.sign, b.tint)), 0, Math.min(3.65, h - 0.4), 0.08);
     }
   } else {
     add(new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.4, 0.2), doorMat), 0, 1.2, 0.1);
@@ -214,7 +235,8 @@ function buildBuilding(parent: THREE.Object3D, b: BuildingDef, rim: Inst[], unit
 }
 
 // ------------------------------------------------------------------ main
-import { buildOutskirts } from './world/outskirts';
+import { buildCityGround } from './world/outskirts';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { buildLandmarks } from './world/landmarks';
 
 export function buildHub(scene: THREE.Scene): HubHandle {
@@ -248,6 +270,7 @@ export function buildHub(scene: THREE.Scene): HubHandle {
     const ang = rnd() * Math.PI * 2;
     const r = 260 + rnd() * 420;
     c.position.set(Math.cos(ang) * r, 130 + rnd() * 110, Math.sin(ang) * r);
+    c.userData = { ox: c.position.x, oz: c.position.z };
     const sc = 160 + rnd() * 160;
     c.scale.set(sc, sc * 0.5, 1);
     clouds.push(c);
@@ -265,55 +288,16 @@ export function buildHub(scene: THREE.Scene): HubHandle {
   sc.left = -75; sc.right = 75; sc.top = 75; sc.bottom = -75; sc.near = 10; sc.far = 320;
   scene.add(sun, sun.target);
 
-  // ---- ground
-  const far = new THREE.Mesh(new THREE.PlaneGeometry(3200, 3200), new THREE.MeshStandardMaterial({ map: repeated(grassTexture, 500, 500), roughness: 1, color: 0xb8d09a }));
+  // ---- ground: grass beyond the map; the city (paving, streets, parks, water, buildings) comes from buildCityGround
+  const far = new THREE.Mesh(new THREE.PlaneGeometry(6400, 6400), new THREE.MeshStandardMaterial({ map: repeated(grassTexture, 900, 900), roughness: 1, color: 0xb8d09a }));
   far.rotation.x = -Math.PI / 2;
-  far.position.y = -0.06;
+  far.position.set(0, -0.06, 0);
   far.receiveShadow = true;
   scene.add(far);
 
   const world = new THREE.Group();
   scene.add(world);
-  const span = HUB_BOUNDS.maxX - HUB_BOUNDS.minX;
-
-  // roads
-  for (const r of ROADS_X) {
-    const kind = r.c === 0 ? 'avenue' : 'street';
-    flat(world, r.w, span, r.c, 0, 0.012, flatMat(repeated(roadTexture(kind, false), 1, span / 16), 1));
-  }
-  for (const r of ROADS_Z) {
-    const kind = r.c === 0 ? 'avenue' : 'street';
-    flat(world, span, r.w, 0, r.c, 0.012, flatMat(repeated(roadTexture(kind, true), span / 16, 1), 1));
-  }
-  const crossMat = flatMat(repeated(plainAsphalt, 2, 2), 2);
-  for (const rx of ROADS_X) for (const rz of ROADS_Z) flat(world, rx.w, rz.w, rx.c, rz.c, 0.016, crossMat);
-
-  // sidewalks / block floors, lawns
-  for (const b of HUB_LAYOUT.blocks) {
-    const bw = b.rect.maxX - b.rect.minX;
-    const bd = b.rect.maxZ - b.rect.minZ;
-    flat(world, bw, bd, (b.rect.minX + b.rect.maxX) / 2, (b.rect.minZ + b.rect.maxZ) / 2, 0.035, flatMat(repeated(concreteTexture, bw / 4, bd / 4), 3));
-    if (b.kind === 'park' || b.kind === 'dogpark') {
-      const lw = b.lot.maxX - b.lot.minX;
-      const ld = b.lot.maxZ - b.lot.minZ;
-      flat(world, lw, ld, (b.lot.minX + b.lot.maxX) / 2, (b.lot.minZ + b.lot.maxZ) / 2, 0.042, flatMat(repeated(grassTexture, lw / 7, ld / 7), 4));
-    }
-  }
-
-  // crosswalks
-  const zebra: Inst[] = [];
-  for (const rx of ROADS_X) for (const rz of ROADS_Z) {
-    if (rx.c === 0 && rz.c === 0) continue;
-    for (const dir of [-1, 1]) {
-      if (Math.abs(rz.c + dir * (rz.w / 2 + 2)) < 144) {
-        for (let k = 0; k < Math.floor(rx.w / 1.2) - 1; k++) zebra.push({ x: rx.c - rx.w / 2 + 1.2 + k * 1.2, y: 0.03, z: rz.c + dir * (rz.w / 2 + 2), s: [0.55, 0.02, 3] });
-      }
-      if (Math.abs(rx.c + dir * (rx.w / 2 + 2)) < 144) {
-        for (let k = 0; k < Math.floor(rz.w / 1.2) - 1; k++) zebra.push({ x: rx.c + dir * (rx.w / 2 + 2), y: 0.03, z: rz.c - rz.w / 2 + 1.2 + k * 1.2, s: [3, 0.02, 0.55] });
-      }
-    }
-  }
-  instanced(world, new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0xe8e8e0, roughness: 0.8 }), zebra, false);
+  const city = buildCityGround({ world, scene, flat, flatMat, repeated });
 
   // plaza
   const plaza = new THREE.Mesh(new THREE.CircleGeometry(PLAZA_RADIUS, 64), flatMat(repeated(cobbleTexture, 7, 7), 5));
@@ -341,11 +325,7 @@ export function buildHub(scene: THREE.Scene): HubHandle {
   fountain.position.set(FOUNTAIN.x, 0, FOUNTAIN.z);
   world.add(fountain);
 
-  // park
-  const park = HUB_LAYOUT.blocks.find((b) => b.kind === 'park')!;
-  const gravel = flatMat(repeated(gravelTexture, 3, 20), 6);
-  flat(world, 3.2, park.lot.maxZ - park.lot.minZ, PARK_CENTER.x, PARK_CENTER.z, 0.048, gravel);
-  flat(world, park.lot.maxX - park.lot.minX, 3.2, PARK_CENTER.x, PARK_CENTER.z, 0.049, flatMat(repeated(gravelTexture, 20, 3), 6));
+  // statue and agility course in the nearest park
   const statuePad = new THREE.Mesh(new THREE.CircleGeometry(6.5, 40), flatMat(repeated(gravelTexture, 4, 4), 7));
   statuePad.rotation.x = -Math.PI / 2;
   statuePad.position.set(PARK_CENTER.x, 0.05, PARK_CENTER.z);
@@ -353,17 +333,17 @@ export function buildHub(scene: THREE.Scene): HubHandle {
   const statue = buildStatue();
   statue.position.set(PARK_CENTER.x, 0, PARK_CENTER.z);
   world.add(statue);
-
-  // dog park agility
-  const dog = HUB_LAYOUT.blocks.find((b) => b.kind === 'dogpark')!;
   for (const h of HUB_LAYOUT.hurdles) {
     const g = buildHurdle();
     g.position.set(h.x, 0, h.z);
     world.add(g);
   }
-  const tunnel = buildTunnel();
-  tunnel.position.set((dog.lot.minX + dog.lot.maxX) / 2, 0.02, (dog.lot.minZ + dog.lot.maxZ) / 2 + 8);
-  world.add(tunnel);
+  if (HUB_LAYOUT.hurdles.length) {
+    const tunnel = buildTunnel();
+    const first = HUB_LAYOUT.hurdles[0];
+    tunnel.position.set(first.x + 6.8, 0.02, first.z + 4);
+    world.add(tunnel);
+  }
 
   // market stalls
   HUB_LAYOUT.stalls.forEach((s) => {
@@ -377,7 +357,11 @@ export function buildHub(scene: THREE.Scene): HubHandle {
   const rim: Inst[] = [];
   const units: Inst[] = [];
   const tanks: Inst[] = [];
-  for (const b of HUB_LAYOUT.buildings) buildBuilding(world, b, rim, units, tanks);
+  const details = new THREE.Group();
+  world.add(details);
+  // Shopfront details (awnings, signs, AC units) only where the player starts; the rest is merged boxes.
+  for (const b of HUB_LAYOUT.buildings) if (Math.hypot((b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2) < 300) buildBuilding(details, b, rim, units, tanks);
+  mergeStatic(details);
   const unit = new THREE.BoxGeometry(1, 1, 1);
   instanced(world, unit, new THREE.MeshStandardMaterial({ color: 0xd9d6cf, roughness: 0.9 }), rim);
   instanced(world, unit, new THREE.MeshStandardMaterial({ color: 0x9aa0a5, roughness: 0.7, metalness: 0.3 }), units);
@@ -559,7 +543,7 @@ export function buildHub(scene: THREE.Scene): HubHandle {
 
   // fences
   const fenceMats = new Map<number, THREE.MeshStandardMaterial>();
-  for (const f of [...L.fences, ...WORLD_LAYOUT.fences]) {
+  for (const f of L.fences) {
     const len = Math.hypot(f.x1 - f.x0, f.z1 - f.z0);
     if (len < 0.3) continue;
     const tall = f.h > 1;
@@ -579,7 +563,6 @@ export function buildHub(scene: THREE.Scene): HubHandle {
 
   // ---- everything outside the city: suburbs, forest, farmland, rivers, mountains
   buildLandmarks(world);
-  const outskirts = buildOutskirts({ world, scene, flat, flatMat, repeated });
 
   // ---- per-frame
   const jet = fountain.getObjectByName('fountain-jet') as THREE.Mesh;
@@ -626,13 +609,18 @@ export function buildHub(scene: THREE.Scene): HubHandle {
       sun.position.set(focus.x + SUN_OFFSET.x, SUN_OFFSET.y, focus.z + SUN_OFFSET.z);
       sun.target.position.set(focus.x, 0, focus.z);
       sun.target.updateMatrixWorld();
+      // The sky, sun and clouds travel with the player: the map is 2 km wide.
+      sky.position.set(focus.x, 0, focus.z);
+      sunSprite.position.copy(sunDir).multiplyScalar(800).add(new THREE.Vector3(focus.x, 0, focus.z));
       for (const c of clouds) {
-        c.position.x += dt * 2.5;
-        if (c.position.x > 700) c.position.x = -700;
+        const o = c.userData as { ox: number; oz: number };
+        o.ox += dt * 2.5;
+        if (o.ox > 700) o.ox = -700;
+        c.position.set(focus.x + o.ox, c.position.y, focus.z + o.oz);
       }
       const pulse = 1 + Math.sin(time * 3) * 0.1;
       hubTime = time;
-      outskirts.update(dt, time);
+      city.update(dt, time);
       updateFx(dt);
       for (const m of foodMeshes) (m.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.3 + 0.25 * Math.sin(time * 3);
       for (const b of beaconPulse) b.scale.setScalar(1 + Math.sin(time * 4) * 0.12);

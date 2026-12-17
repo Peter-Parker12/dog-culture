@@ -3,9 +3,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Server } from '@colyseus/core';
 import { WebSocketTransport } from '@colyseus/ws-transport';
+import { Encoder } from '@colyseus/schema';
 import { PROTOCOL_VERSION } from '@dog/shared';
 import { RegionRoom } from './RegionRoom';
 import { createStaticHandler } from './static';
+
+// ~300 people, cars and dogs: the full state is bigger than the 8 KB default buffer.
+Encoder.BUFFER_SIZE = 512 * 1024;
 
 const port = Number(process.env.PORT ?? 2567);
 const here = path.dirname(fileURLToPath(import.meta.url));

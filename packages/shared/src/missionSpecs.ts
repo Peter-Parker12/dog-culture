@@ -10,6 +10,7 @@ export type Who = HumanRole | 'any';
 export type MissionSpec = { text: string; timeLimitSec?: number } & (
   | { kind: 'pee'; target: number; poles?: string[] }
   | { kind: 'interact'; who: Who; target: number; distinct: boolean; replies: string[] }
+  | { kind: 'befriend'; who: Who; target: number }
   | { kind: 'bark'; who: Who; target: number; distinct: boolean; replies: string[] }
   | { kind: 'visit'; points: Pt[]; ordered: boolean; radius: number }
   | { kind: 'tail'; who: HumanRole; min: number; max: number; target: number }

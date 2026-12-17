@@ -1,76 +1,52 @@
-import { HUB_LAYOUT, HUB_HALF, WORLD_HALF, WORLD_LAYOUT, ROADS_X, ROADS_Z, PARK_CENTER, FOUNTAIN, HUB_SAFE_ZONES } from '@dog/shared';
+import { HUB_LAYOUT, MAP_BOUNDS, PARKS, ROADS, WATER_RECTS, WORLD_LAYOUT, FOUNTAIN, HUB_SAFE_ZONES } from '@dog/shared';
 import { settings } from './settings';
 
 const SIZE = 180; // css px
 const VIEW_M = 110; // meters across the minimap window
-const BASE_PPM = 2; // pixels per meter of the pre-rendered city
+const BASE_PPM = 1.25; // pixels per meter of the pre-rendered map
 const el = document.createElement('canvas');
 el.id = 'minimap';
 el.width = el.height = Math.round(SIZE * Math.min(devicePixelRatio, 2));
 document.body.appendChild(el);
 const ctx = el.getContext('2d')!;
 
+const MAP_W = MAP_BOUNDS.maxX - MAP_BOUNDS.minX;
+const MAP_H = MAP_BOUNDS.maxZ - MAP_BOUNDS.minZ;
+
 // City base layer, drawn once.
 const base = document.createElement('canvas');
-base.width = base.height = WORLD_HALF * 2 * BASE_PPM;
+base.width = Math.ceil(MAP_W * BASE_PPM);
+base.height = Math.ceil(MAP_H * BASE_PPM);
 {
   const b = base.getContext('2d')!;
   b.scale(BASE_PPM, BASE_PPM);
-  b.translate(WORLD_HALF, WORLD_HALF);
-  b.fillStyle = '#6f9a58';
-  b.fillRect(-WORLD_HALF, -WORLD_HALF, WORLD_HALF * 2, WORLD_HALF * 2);
-  const rect = (r: { minX: number; maxX: number; minZ: number; maxZ: number }) => b.fillRect(r.minX, r.minZ, r.maxX - r.minX, r.maxZ - r.minZ);
-  for (const c of WORLD_LAYOUT.cells) {
-    b.fillStyle = c.kind === 'park' || c.kind === 'villa' ? '#6bb05a' : c.kind === 'port' ? '#8c8f92' : '#b9b3a4';
-    rect(c.rect);
-  }
-  for (const r of WORLD_LAYOUT.roads) {
-    b.fillStyle = '#4a4f55';
-    rect(r.rect);
-  }
-  b.fillStyle = '#7b6d62';
-  for (const h of WORLD_LAYOUT.buildings) rect(h);
-  b.fillStyle = '#2d5a34';
-  for (const t of WORLD_LAYOUT.trees) {
+  b.translate(-MAP_BOUNDS.minX, -MAP_BOUNDS.minZ);
+  b.fillStyle = '#b9b3a4';
+  b.fillRect(MAP_BOUNDS.minX, MAP_BOUNDS.minZ, MAP_W, MAP_H);
+  b.fillStyle = '#6bb05a';
+  for (const p of PARKS) {
     b.beginPath();
-    b.arc(t.x, t.z, 2.2 * t.s, 0, Math.PI * 2);
+    for (let i = 0; i + 1 < p.p.length; i += 2) (i === 0 ? b.moveTo(p.p[i], p.p[i + 1]) : b.lineTo(p.p[i], p.p[i + 1]));
+    b.closePath();
     b.fill();
   }
-  for (const w of WORLD_LAYOUT.water) {
-    b.fillStyle = w.kind === 'pond' ? '#3d8fc4' : '#9c8a62';
-    for (const r of w.rects) rect(r);
-    if (w.circle) {
-      b.beginPath();
-      b.arc(w.circle.x, w.circle.z, w.circle.r, 0, Math.PI * 2);
-      b.fill();
-    }
-  }
-  b.fillStyle = '#b9b6ae';
-  for (const br of WORLD_LAYOUT.bridges) rect(br.rect);
-  b.fillStyle = '#e8b04a';
-  for (const l of WORLD_LAYOUT.districtLandmarks) if (l.hx > 0) b.fillRect(l.x - l.hx, l.z - l.hz, l.hx * 2, l.hz * 2);
-  for (const bl of HUB_LAYOUT.blocks) {
-    b.fillStyle = bl.kind === 'park' || bl.kind === 'dogpark' ? '#5f9c4f' : '#b9b3a4';
-    b.fillRect(bl.rect.minX, bl.rect.minZ, bl.rect.maxX - bl.rect.minX, bl.rect.maxZ - bl.rect.minZ);
-    b.fillStyle = bl.kind === 'park' || bl.kind === 'dogpark' ? '#6bb05a' : '#8a9a72';
-    b.fillRect(bl.lot.minX, bl.lot.minZ, bl.lot.maxX - bl.lot.minX, bl.lot.maxZ - bl.lot.minZ);
-  }
-  b.fillStyle = '#4a4f55';
-  for (const r of ROADS_X) b.fillRect(r.c - r.w / 2, -HUB_HALF, r.w, HUB_HALF * 2);
-  for (const r of ROADS_Z) b.fillRect(-HUB_HALF, r.c - r.w / 2, HUB_HALF * 2, r.w);
-  b.fillStyle = '#d9c24a';
-  for (const r of ROADS_X) b.fillRect(r.c - 0.3, -HUB_HALF, 0.6, HUB_HALF * 2);
-  for (const r of ROADS_Z) b.fillRect(-HUB_HALF, r.c - 0.3, HUB_HALF * 2, 0.6);
   b.fillStyle = '#7b6d62';
-  for (const bd of HUB_LAYOUT.buildings) b.fillRect(bd.minX, bd.minZ, bd.maxX - bd.minX, bd.maxZ - bd.minZ);
+  for (const h of HUB_LAYOUT.buildings) b.fillRect(h.minX, h.minZ, h.maxX - h.minX, h.maxZ - h.minZ);
+  b.lineCap = 'round';
+  b.lineJoin = 'round';
+  b.strokeStyle = '#4a4f55';
+  for (const r of ROADS) {
+    b.lineWidth = r.cls === 'pedestrian' ? r.w * 0.6 : r.w;
+    b.strokeStyle = r.cls === 'pedestrian' ? '#d9d2c0' : '#4a4f55';
+    b.beginPath();
+    for (let i = 0; i + 1 < r.p.length; i += 2) (i === 0 ? b.moveTo(r.p[i], r.p[i + 1]) : b.lineTo(r.p[i], r.p[i + 1]));
+    b.stroke();
+  }
+  b.fillStyle = '#7fa8c4';
+  for (const r of WATER_RECTS) b.fillRect(r.minX, r.minZ, r.maxX - r.minX, r.maxZ - r.minZ);
   b.fillStyle = '#e8b04a';
   for (const l of HUB_LAYOUT.landmarks) b.fillRect(l.x - l.hx, l.z - l.hz, l.hx * 2, l.hz * 2);
-  b.fillStyle = '#4f8f4a';
-  for (const t of HUB_LAYOUT.trees) {
-    b.beginPath();
-    b.arc(t.x, t.z, 1.6, 0, Math.PI * 2);
-    b.fill();
-  }
+  for (const l of WORLD_LAYOUT.districtLandmarks) if (l.hx > 0) b.fillRect(l.x - l.hx, l.z - l.hz, l.hx * 2, l.hz * 2);
   b.fillStyle = '#2f6b45';
   for (const c of HUB_LAYOUT.trashCans) b.fillRect(c.x - 1.1, c.z - 1.1, 2.2, 2.2);
   b.fillStyle = '#6ab0e0';
@@ -84,7 +60,6 @@ base.width = base.height = WORLD_HALF * 2 * BASE_PPM;
     b.arc(z.x, z.z, z.r, 0, Math.PI * 2);
     b.stroke();
   }
-  void PARK_CENTER;
 }
 
 export interface MapDot {
@@ -116,7 +91,7 @@ export function drawMinimap(px: number, pz: number, heading: number, dots: MapDo
   ctx.scale(ppm, ppm);
   ctx.translate(-px, -pz);
   ctx.imageSmoothingEnabled = true;
-  ctx.drawImage(base, -WORLD_HALF, -WORLD_HALF, WORLD_HALF * 2, WORLD_HALF * 2);
+  ctx.drawImage(base, MAP_BOUNDS.minX, MAP_BOUNDS.minZ, MAP_W, MAP_H);
   const pulse = 0.5 + 0.5 * Math.sin(time * 5);
   for (const p of points) {
     if (p.done) {

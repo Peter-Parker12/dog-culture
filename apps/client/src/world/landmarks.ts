@@ -385,7 +385,6 @@ const KIND_BUILDERS: Record<string, (g: THREE.Group, l: Fp) => void> = {
   church,
   monument,
   tower: glassTower,
-  portal,
   wharf,
   gate,
 };
@@ -400,5 +399,4 @@ export function buildDistrictLandmarks(parent: THREE.Object3D) {
     fn(g, l);
     parent.add(g);
   }
-  for (const [x, z] of [[150, 3], [150, -3], [198, 3], [198, -3]] as const) flag(parent, x, 0, z, 1);
 }

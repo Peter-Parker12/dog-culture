@@ -1,7 +1,9 @@
-import { HUB_LAYOUT, FOUNTAIN } from './hubLayout';
-import type { AABB } from './movement';
+import { sampleAlong } from './city';
 import { MAX_HUMANS_PER_AREA } from './constants';
-import { WORLD_LAYOUT, ROAD_LINES, type DistrictId } from './outskirts';
+import { ROADS, districtAt, inMap, type DistrictId, type Road } from './geo';
+import { HUB_LAYOUT, HUB_LANDMARKS, FOUNTAIN } from './hubLayout';
+import type { AABB } from './movement';
+import { WORLD_LAYOUT } from './outskirts';
 
 /** Everything the human NPCs and the extra missions need from the (deterministic) hub layout. */
 
@@ -30,20 +32,6 @@ export function clearPoint(x: number, z: number, margin = 1.5): { x: number; z: 
 
 const pt = (id: string, x: number, z: number, margin = 1.5): Pt => ({ id, ...clearPoint(x, z, margin) });
 
-/** Closed loops along each block's sidewalk (central plaza block excluded). Humans walk these. */
-export const HUMAN_ROUTES: { x: number; z: number }[][] = HUB_LAYOUT.blocks
-  .filter((b) => !(b.rect.minX < 0 && b.rect.maxX > 0 && b.rect.minZ < 0 && b.rect.maxZ > 0))
-  .map((b) => {
-    const i = 3.3; // sidewalk centre line: clear of lamps (0.9 m) and street trees (2.4 m)
-    const { minX, maxX, minZ, maxZ } = b.rect;
-    return [
-      { x: minX + i, z: minZ + i },
-      { x: maxX - i, z: minZ + i },
-      { x: maxX - i, z: maxZ - i },
-      { x: minX + i, z: maxZ - i },
-    ];
-  });
-
 export type HumanRole = 'neighbor' | 'tourist' | 'vendor' | 'mailman' | 'thief' | 'owner' | 'monk' | 'student' | 'driver';
 
 export interface HumanSpec {
@@ -59,42 +47,6 @@ export interface HumanSpec {
   reverse?: boolean;
 }
 
-export const HUMAN_SPECS: HumanSpec[] = [
-  { role: 'mailman', name: 'Mailman Moe', route: 4, start: 0.1, speed: 1.9, idle: 0.15 },
-  { role: 'thief', name: 'Shady Stranger', route: 7, start: 0.5, speed: 1.7, idle: 0.1 },
-  { role: 'tourist', name: 'Tourist', route: 1, start: 0.3, speed: 1.2, idle: 0.4 },
-  { role: 'tourist', name: 'Tourist', route: 10, start: 0.7, speed: 1.2, idle: 0.4, reverse: true },
-  { role: 'vendor', name: 'Hot Dog Vendor', route: 5, start: 0.0, speed: 0.9, idle: 0.75 },
-  { role: 'owner', name: 'Stick Owner', route: 9, start: 0.2, speed: 1.4, idle: 0.3 },
-  { role: 'neighbor', name: 'Neighbor', route: 0, start: 0.4, speed: 1.5, idle: 0.25 },
-  { role: 'neighbor', name: 'Neighbor', route: 2, start: 0.6, speed: 1.4, idle: 0.3, reverse: true },
-  { role: 'neighbor', name: 'Neighbor', route: 3, start: 0.2, speed: 1.6, idle: 0.2 },
-  { role: 'neighbor', name: 'Neighbor', route: 6, start: 0.8, speed: 1.5, idle: 0.3 },
-  { role: 'neighbor', name: 'Neighbor', route: 8, start: 0.35, speed: 1.3, idle: 0.35, reverse: true },
-  { role: 'neighbor', name: 'Neighbor', route: 11, start: 0.55, speed: 1.5, idle: 0.25 },
-  { role: 'neighbor', name: 'Neighbor', route: 12, start: 0.15, speed: 1.4, idle: 0.3 },
-];
-
-// Fill the streets: two more pedestrians per block loop (deterministic variety), capped per area.
-{
-  let seed = 7;
-  const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
-  for (let r = 0; r < HUMAN_ROUTES.length; r++) {
-    for (let k = 0; k < 2; k++) {
-      HUMAN_SPECS.push({
-        role: rnd() < 0.15 ? 'tourist' : 'neighbor',
-        name: '',
-        route: r,
-        start: (r * 0.37 + k * 0.5 + rnd() * 0.2) % 1,
-        speed: 1.1 + rnd() * 0.7,
-        idle: 0.15 + rnd() * 0.35,
-        reverse: k === 1,
-      });
-    }
-  }
-  HUMAN_SPECS.length = Math.min(HUMAN_SPECS.length, MAX_HUMANS_PER_AREA);
-}
-
 export const HUMAN_LABEL: Record<HumanRole, string> = {
   neighbor: 'Neighbor',
   tourist: 'Tourist',
@@ -107,118 +59,240 @@ export const HUMAN_LABEL: Record<HumanRole, string> = {
   driver: 'Xe Ôm Driver',
 };
 
-// ---- pedestrians in the other districts (each area has its own 50-person cap)
+// ---------------------------------------------------------------- pedestrians
 export type HumanZone = DistrictId;
-export const ROUTE_ZONE: HumanZone[] = HUMAN_ROUTES.map(() => 'd1');
-const addRoute = (zone: HumanZone, pts: { x: number; z: number }[]) => {
-  HUMAN_ROUTES.push(pts);
-  ROUTE_ZONE.push(zone);
-  return HUMAN_ROUTES.length - 1;
-};
+/** Closed loops: pavement walks along real streets, and rectangles round pagodas, museums and markets. */
+export const HUMAN_ROUTES: { x: number; z: number }[][] = [];
+export const ROUTE_ZONE: HumanZone[] = [];
+export const HUMAN_SPECS: HumanSpec[] = [];
+
+const SPAWN_AT = { x: 0, z: 0 };
+const dist2 = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
+
+/** Pavement walk along one side of a street, cut to the longest stretch inside one district. */
+function walkAlong(r: Road, side: 1 | -1): { zone: DistrictId; pts: { x: number; z: number }[] } | null {
+  const off = r.w / 2 + 1.5;
+  const samples = sampleAlong(r.p, 9).map((s) => ({ x: s.x - s.dz * side * off, z: s.z + s.dx * side * off }));
+  let best: { zone: DistrictId; pts: { x: number; z: number }[] } | null = null;
+  let cur: { x: number; z: number }[] = [];
+  let curZone: DistrictId | null = null;
+  const flush = () => {
+    if (curZone && cur.length >= 6 && (!best || cur.length > best.pts.length)) best = { zone: curZone, pts: cur };
+    cur = [];
+  };
+  for (const q of samples) {
+    const d = inMap(q.x, q.z) ? districtAt(q.x, q.z) : null;
+    if (d !== curZone) {
+      flush();
+      curZone = d;
+    }
+    if (d) cur.push(q);
+  }
+  flush();
+  const b = best as { zone: DistrictId; pts: { x: number; z: number }[] } | null;
+  if (!b) return null;
+  return { zone: b.zone, pts: b.pts.slice(0, 26) };
+}
+
+const loopOf = (pts: { x: number; z: number }[]) => [...pts, ...pts.slice(1, -1).reverse()];
 const rectLoop = (x0: number, x1: number, z0: number, z1: number) => [{ x: x0, z: z0 }, { x: x1, z: z0 }, { x: x1, z: z1 }, { x: x0, z: z1 }];
+
 {
   let seed = 41;
   const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
-  const person = (role: HumanRole, route: number, speed: number, idle: number, k: number, n: number) =>
-    HUMAN_SPECS.push({ role, name: '', route, start: (k / n + rnd() * 0.1) % 1, speed: speed * (0.85 + rnd() * 0.3), idle, reverse: k % 2 === 1 });
+  const person = (role: HumanRole, route: number, speed: number, idle: number, k: number, n: number, name = '') =>
+    HUMAN_SPECS.push({ role, name, route, start: (k / n + rnd() * 0.1) % 1, speed: speed * (0.85 + rnd() * 0.3), idle, reverse: k % 2 === 1 });
+  const addRoute = (zone: HumanZone, pts: { x: number; z: number }[]) => {
+    HUMAN_ROUTES.push(pts);
+    ROUTE_ZONE.push(zone);
+    return HUMAN_ROUTES.length - 1;
+  };
+
+  // Candidate pavements per district.
+  const cands: Record<string, { pts: { x: number; z: number }[]; mid: { x: number; z: number } }[]> = {};
+  for (const r of ROADS) {
+    if (r.bridge || r.w < 7 || r.cls === 'trunk' || r.cls === 'trunk_link') continue;
+    const w = walkAlong(r, rnd() < 0.5 ? 1 : -1);
+    if (!w) continue;
+    (cands[w.zone] ??= []).push({ pts: w.pts, mid: w.pts[Math.floor(w.pts.length / 2)] });
+  }
+  const PER_ZONE = 15;
+  const anchor = (zone: string) => {
+    if (zone === 'd1') return SPAWN_AT;
+    const c = cands[zone] ?? [];
+    const n = Math.max(1, c.length);
+    return { x: c.reduce((a, q) => a + q.mid.x, 0) / n, z: c.reduce((a, q) => a + q.mid.z, 0) / n };
+  };
   const perZone: Record<string, number> = {};
-  // Walkers on the kerb round most blocks (inset 2.2 m: between the street trees and the shopfronts).
-  WORLD_LAYOUT.cells.forEach((c, i) => {
-    if (c.kind === 'port' || c.kind === 'plaza') return;
-    if ((i * 7 + 3) % 3 !== 0 && c.kind !== 'park') return; // roughly one block in three
-    const n = perZone[c.district] ?? 0;
-    if (n >= 40) return;
-    const r = c.rect;
-    const route = addRoute(c.district, rectLoop(r.minX + 2.2, r.maxX - 2.2, r.minZ + 2.2, r.maxZ - 2.2));
-    const roles: HumanRole[] = c.kind === 'park' ? ['tourist', 'owner'] : c.kind === 'tower' ? ['student', 'tourist'] : ['neighbor', rnd() < 0.3 ? 'vendor' : rnd() < 0.5 ? 'driver' : 'neighbor'];
-    roles.forEach((role, k) => person(role, route, role === 'driver' ? 1.6 : 1.3, 0.3, k, roles.length));
-    perZone[c.district] = n + roles.length;
-  });
-  // Landmark crowds: monks round the pagodas, tourists at the museums, markets and wharf, students and drivers about.
+  const zoneRoutes: Record<string, number[]> = {};
+  for (const zone of ['d1', 'd3', 'binh_thanh', 'd2', 'riverside'] as const) {
+    const pool = [...(cands[zone] ?? [])].sort((a, b) => dist2(a.mid, anchor(zone)) - dist2(b.mid, anchor(zone)));
+    const chosen: typeof pool = [];
+    for (const c of pool) {
+      if (chosen.length >= PER_ZONE) break;
+      if (chosen.every((o) => dist2(o.mid, c.mid) > 80)) chosen.push(c);
+    }
+    zoneRoutes[zone] = chosen.map((c) => addRoute(zone, loopOf(c.pts)));
+  }
+
+  // District 1 specials: the mailman, a thief, vendors by the market, tourists near the plaza, a stick owner.
+  const d1 = zoneRoutes.d1;
+  const nearest = (zone: string, to: { x: number; z: number }) =>
+    [...(zoneRoutes[zone] ?? [])].sort((a, b) => dist2(HUMAN_ROUTES[a][0], to) - dist2(HUMAN_ROUTES[b][0], to));
+  const bt = HUB_LANDMARKS.find((l) => l.id === 'ben_thanh')!;
+  const park = HUB_LAYOUT.hurdles[0] ?? SPAWN_AT;
+  if (d1.length) {
+    person('mailman', d1[1 % d1.length], 1.9, 0.15, 0, 1, 'Mailman Moe');
+    person('thief', d1[3 % d1.length], 1.7, 0.1, 0, 1, 'Shady Stranger');
+    person('owner', nearest('d1', park)[0], 1.4, 0.3, 0, 1, 'Stick Owner');
+    const vb = nearest('d1', bt);
+    person('vendor', vb[0], 0.9, 0.75, 0, 2, 'Hot Dog Vendor');
+    person('vendor', vb[0], 0.9, 0.75, 1, 2, 'Banh Mi Vendor');
+    const tp = nearest('d1', SPAWN_AT);
+    for (let k = 0; k < 4; k++) person('tourist', tp[k % tp.length], 1.2, 0.4, k, 4, 'Tourist');
+  }
+
+  // Everyone else: ordinary people, with students and xe om drivers sprinkled in.
+  for (const zone of ['d1', 'd3', 'binh_thanh', 'd2', 'riverside'] as const) {
+    const routes = zoneRoutes[zone] ?? [];
+    let n = HUMAN_SPECS.filter((h) => ROUTE_ZONE[h.route] === zone).length;
+    for (let k = 0; n < 34 && routes.length; k++) {
+      const role: HumanRole = rnd() < 0.12 ? 'tourist' : rnd() < 0.2 ? 'driver' : rnd() < 0.2 ? 'student' : 'neighbor';
+      person(role, routes[k % routes.length], role === 'driver' ? 1.6 : 1.3, 0.2 + rnd() * 0.3, k, 40);
+      n++;
+    }
+    perZone[zone] = n;
+  }
+
+  // Landmark crowds: monks round the pagodas, tourists at museums, markets and churches, students and drivers about.
   for (const l of WORLD_LAYOUT.districtLandmarks) {
-    const loop = (rx: number, rz: number) => rectLoop(l.x - rx, l.x + rx, l.z - rz, l.z + rz);
     const who: HumanRole[] =
       l.kind === 'pagoda' || l.kind === 'temple' ? ['monk', 'monk', 'tourist'] :
-      l.kind === 'museum' || l.kind === 'church' || l.kind === 'monument' ? ['tourist', 'tourist', 'student'] :
-      l.kind === 'market' ? ['vendor', 'vendor', 'tourist', 'driver'] :
-      l.kind === 'wharf' || l.kind === 'portal' || l.kind === 'gate' ? ['tourist', 'driver'] : [];
+      l.kind === 'museum' || l.kind === 'church' || l.kind === 'monument' ? ['tourist', 'student', 'tourist'] :
+      l.kind === 'market' ? ['vendor', 'tourist', 'driver'] :
+      l.kind === 'wharf' || l.kind === 'gate' ? ['tourist', 'driver'] : [];
     if (!who.length) continue;
-    if ((perZone[l.district] ?? 0) + who.length > 48) continue;
-    const route = addRoute(l.district, loop(l.hx + 4.5, l.hz + 4.5));
+    if ((perZone[l.district] ?? 0) + who.length > MAX_HUMANS_PER_AREA - 2) continue;
+    const route = addRoute(l.district, rectLoop(l.x - l.hx - 4.5, l.x + l.hx + 4.5, l.z - l.hz - 4.5, l.z + l.hz + 4.5));
     who.forEach((role, k) => person(role, route, role === 'monk' ? 0.8 : 1.1, role === 'monk' ? 0.6 : 0.4, k, who.length));
     perZone[l.district] = (perZone[l.district] ?? 0) + who.length;
+  }
+  for (const zone of ['d1', 'd3', 'binh_thanh', 'd2', 'riverside'] as const) {
+    let seen = 0;
+    for (let i = HUMAN_SPECS.length - 1; i >= 0; i--) {
+      if (ROUTE_ZONE[HUMAN_SPECS[i].route] !== zone) continue;
+      if (++seen > MAX_HUMANS_PER_AREA) HUMAN_SPECS.splice(i, 1);
+    }
   }
 }
 /** Which area a spawn belongs to (the cap applies per area). */
 export const humanZoneOf = (s: HumanSpec): HumanZone => ROUTE_ZONE[s.route % HUMAN_ROUTES.length];
 
 // ---- mission locations (all verified clear of obstacles by tests)
-export const RACE_CHECKPOINTS: Pt[] = [
-  pt('cp1', 0, -45, 0.5),
-  pt('cp2', -45, -75, 0.5),
-  pt('cp3', -75, -45, 0.5),
-  pt('cp4', -75, 0, 0.5),
-];
-export const WATER_BOWLS: Pt[] = [
-  pt('bowl1', 0, -13.5),
-  pt('bowl2', 75, -10, 0.5),
-  pt('bowl3', -30, 75, 0.5),
-];
-export const MUD_PATCHES: Pt[] = [pt('mud1', 46, 30, 2)];
+const ringPoint = (id: string, deg: number, r: number, margin = 0.8): Pt => {
+  const a = (deg * Math.PI) / 180;
+  return pt(id, Math.cos(a) * r, Math.sin(a) * r, margin);
+};
+export const RACE_CHECKPOINTS: Pt[] = [ringPoint('cp1', 0, 70), ringPoint('cp2', 90, 70), ringPoint('cp3', 180, 70), ringPoint('cp4', 270, 70)];
+export const WATER_BOWLS: Pt[] = [pt('bowl1', 0, -13.5), ringPoint('bowl2', 20, 85, 0.5), ringPoint('bowl3', 200, 85, 0.5)];
+export const MUD_PATCHES: Pt[] = [ringPoint('mud1', 45, 40, 2)];
 export const STICK_SPOT: Pt = pt('stick', 10, 7, 1.5);
 export const NOTE_SPOT: Pt = pt('note', -10, 8, 1.5);
-export const FAR_DISTRICT: Pt = pt('far_district', 112, 112, 1.5);
+export const FAR_DISTRICT: Pt = (() => {
+  const l = WORLD_LAYOUT.landmarks.find((q) => q.id === 'bui_vien');
+  return l ? pt('far_district', l.x, l.z, 1.5) : pt('far_district', 112, 112, 1.5);
+})();
 void FOUNTAIN;
 
-/** Moving traffic. Vehicles loop along the roads of their area; the plaza roads stay clear for spawning. */
+// ---------------------------------------------------------------- traffic
+/** Moving traffic: a vehicle drives a polyline (right-hand lane of a real street) and wraps to its start. */
 export interface VehicleSpec {
-  /** 'x': drives along x at constant z. 'z': drives along z at constant x. */
-  axis: 'x' | 'z';
-  /** Constant coordinate of the lane centre. */
-  lane: number;
-  dir: 1 | -1;
-  /** Start position along the axis. */
+  /** Flat x, z, x, z... in driving direction. */
+  path: number[];
+  /** Total length in metres. */
+  len: number;
+  /** Start distance along the path. */
   start: number;
   speed: number;
   variant: number;
   /** Saigon runs on motorbikes. */
   type: 'car' | 'bike';
-  /** The area (cap group) this vehicle counts against, and the stretch of road it drives. */
+  /** The area (cap group) this vehicle counts against. */
   area: DistrictId;
-  min: number;
-  max: number;
 }
-export const VEHICLE_LIMIT = 145;
 export const VEHICLE_SPECS: VehicleSpec[] = (() => {
   const out: VehicleSpec[] = [];
   let n = 0;
-  const add = (area: DistrictId, axis: 'x' | 'z', road: number, min: number, max: number, perDir: number) => {
-    for (const dir of [1, -1] as const) {
-      for (let k = 0; k < perDir; k++) {
-        const span = max - min;
-        out.push({
-          axis,
-          lane: road + (dir === 1 ? 2.2 : -2.2),
-          dir,
-          start: min + ((k * 97 + n * 41 + (dir === 1 ? 0 : 50)) % span),
-          speed: k === 0 ? 7 + ((n * 7) % 5) : 9 + ((n * 7) % 5),
-          variant: n,
-          type: k === 0 ? 'car' : 'bike',
-          area,
-          min,
-          max,
-        });
-        n++;
+  const reversePoly = (p: number[]) => {
+    const o: number[] = [];
+    for (let i = p.length - 2; i >= 0; i -= 2) o.push(p[i], p[i + 1]);
+    return o;
+  };
+  /** Right-hand lane of a road driven in the direction of `poly`, cut to its longest stretch inside one district. */
+  const lane = (poly: number[], w: number) => {
+    let best: number[] = [];
+    let bestA: DistrictId = 'd1';
+    let cur: number[] = [];
+    let curA: DistrictId | null = null;
+    const close = () => {
+      if (curA && cur.length > best.length) {
+        best = cur;
+        bestA = curA;
+      }
+    };
+    for (const q of sampleAlong(poly, 6)) {
+      const x = q.x - q.dz * -1 * (w / 4), z = q.z + q.dx * -1 * (w / 4);
+      const a = inMap(x, z) ? districtAt(x, z) : null;
+      if (a !== curA) {
+        close();
+        cur = [];
+        curA = a;
+      }
+      if (a) cur.push(Math.round(x * 10) / 10, Math.round(z * 10) / 10);
+    }
+    close();
+    return { pts: best, area: bestA, len: (best.length / 2 - 1) * 6 };
+  };
+  const byArea = new Map<DistrictId, { lanes: number[][]; len: number; mid: { x: number; z: number } }[]>();
+  for (const r of ROADS) {
+    if (r.bridge || r.w < 9 || !(r.cls === 'trunk' || r.cls === 'primary' || r.cls === 'secondary' || r.cls === 'tertiary')) continue;
+    const f = lane(r.p, r.w);
+    if (f.len < 70) continue;
+    const lanes = [f.pts];
+    if (!r.oneway) {
+      const b = lane(reversePoly(r.p), r.w);
+      if (b.len >= 70 && b.area === f.area) lanes.push(b.pts);
+    }
+    const mi = Math.floor(f.pts.length / 4) * 2;
+    const list = byArea.get(f.area) ?? [];
+    list.push({ lanes, len: f.len, mid: { x: f.pts[mi], z: f.pts[mi + 1] } });
+    byArea.set(f.area, list);
+  }
+  for (const [area, list] of byArea) {
+    const anchor = area === 'd1' ? { x: 0, z: 0 } : { x: list.reduce((a, q) => a + q.mid.x, 0) / list.length, z: list.reduce((a, q) => a + q.mid.z, 0) / list.length };
+    list.sort((a, b) => Math.hypot(a.mid.x - anchor.x, a.mid.z - anchor.z) - Math.hypot(b.mid.x - anchor.x, b.mid.z - anchor.z));
+    const picked: typeof list = [];
+    for (const c of list) {
+      if (picked.length >= 9) break;
+      if (picked.every((o) => Math.hypot(o.mid.x - c.mid.x, o.mid.z - c.mid.z) > 90)) picked.push(c);
+    }
+    for (const c of picked) {
+      for (const path of c.lanes) {
+        const len = (path.length / 2 - 1) * 6;
+        for (let k = 0; k < 2; k++) {
+          out.push({
+            path,
+            len,
+            start: (k * 0.5 + ((n * 0.37) % 0.4)) * len,
+            speed: k === 0 ? 7 + ((n * 7) % 5) : 9 + ((n * 7) % 5),
+            variant: n,
+            type: k === 0 ? 'car' : 'bike',
+            area,
+          });
+          n++;
+        }
       }
     }
-  };
-  // District 1: the outer city ring (unchanged)
-  for (const axis of ['x', 'z'] as const) for (const road of [-75, 75]) add('d1', axis, road, -VEHICLE_LIMIT, VEHICLE_LIMIT, 3);
-  // The other districts: two long roads each, kept inside the district.
-  add('d3', 'z', -232, -440, 440, 3); add('d3', 'z', -307, -440, 440, 3); add('d3', 'x', -232, -440, -170, 3); add('d3', 'x', 232, -440, -170, 2);
-  add('binh_thanh', 'x', -232, -140, 150, 3); add('binh_thanh', 'x', -307, -140, 150, 3); add('binh_thanh', 'z', -75, -440, -180, 2); add('binh_thanh', 'z', 75, -440, -180, 2);
-  add('d2', 'z', 232, -440, 440, 3); add('d2', 'z', 307, -440, 440, 3); add('d2', 'x', -232, 195, 440, 2); add('d2', 'x', 232, 195, 440, 2);
-  add('riverside', 'x', 232, -140, 150, 3); add('riverside', 'x', 307, -140, 150, 3); add('riverside', 'z', -75, 180, 440, 2); add('riverside', 'z', 75, 180, 440, 2);
-  void ROAD_LINES;
+  }
   return out;
 })();

@@ -36,6 +36,7 @@ export function targetFor(spec: MissionSpec): number {
   switch (spec.kind) {
     case 'pee':
     case 'interact':
+    case 'befriend':
     case 'bark':
     case 'tail':
     case 'interactPoint':
@@ -156,6 +157,20 @@ export function onInteract(run: MissionRun, x: number, z: number, humans: HumanA
     return deliverToHuman(run, x, z, humans);
   }
   return NONE;
+}
+
+/** Talks (K) needed before a person counts as a friend. */
+export const FRIEND_TALKS = 3;
+/** XP for each new friend (on top of any mission reward). */
+export const FRIEND_XP = 10;
+
+/** A new friendship was made while a befriend mission is active. */
+export function onBefriend(run: MissionRun, h: HumanActor): MissionEvent {
+  const s = run.spec;
+  if (s.kind !== 'befriend' || !matches(s.who, h)) return NONE;
+  run.marked.add(h.id);
+  run.progress = run.marked.size;
+  return run.progress >= run.target ? finish(run) : { changed: true };
 }
 
 /** Q: bark. */
@@ -325,6 +340,7 @@ export function targetRole(run: MissionRun): string | null {
   const s = run.spec;
   switch (s.kind) {
     case 'interact':
+    case 'befriend':
     case 'bark':
       return s.who === 'any' ? 'any' : s.who;
     case 'tail':

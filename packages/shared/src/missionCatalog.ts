@@ -1,8 +1,9 @@
 import { BREEDS } from './breeds';
-import { HUB_LAYOUT, HUB_LANDMARKS, HUB_POLES } from './hubLayout';
+import { ROADS } from './geo';
+import { HUB_LANDMARKS, HUB_POLES } from './hubLayout';
 import type { MissionDef, Objective } from './mission';
 import type { MissionSpec } from './missionSpecs';
-import { HUMAN_ROUTES, WATER_BOWLS, clearPoint, type Pt } from './missionWorld';
+import { WATER_BOWLS, clearPoint, type Pt } from './missionWorld';
 import { WORLD_LAYOUT } from './outskirts';
 
 /**
@@ -17,20 +18,28 @@ export interface CatalogEntry {
   category: MissionCategory;
 }
 
-const BLOCK_NAMES = [
-  ['Northwest Towers', 'Office Row West', 'Office Row East', 'Northeast Towers'],
-  ['West Apartments', 'Market Square', 'Shop Street', 'Diner Row'],
-  ['Southwest Apartments', 'Houses Lane', 'Central Park', 'Dog Park District'],
-  ['Southwest Towers', 'West Warehouses', 'East Warehouses', 'Southeast Towers'],
-];
-
-/** A reachable sidewalk corner of each block, the one nearest the plaza. */
-const blockPts: (Pt & { name: string })[] = HUB_LAYOUT.blocks.map((b) => {
-  const route = HUMAN_ROUTES[HUB_LAYOUT.blocks.indexOf(b)];
-  const best = [...route].sort((a, c) => Math.hypot(a.x, a.z) - Math.hypot(c.x, c.z))[0];
-  const name = BLOCK_NAMES[b.j][b.i];
-  return { id: `blk_${b.i}_${b.j}`, name, ...clearPoint(best.x, best.z, 0.6) };
-});
+/** Sixteen real streets spread over the map: each is an "Explore" stop (a kerb point mid-street). */
+const blockPts: (Pt & { name: string })[] = (() => {
+  const cand: { name: string; x: number; z: number; len: number }[] = [];
+  const seen = new Set<string>();
+  const roads = [...ROADS].filter((r) => r.name && !r.bridge && (r.cls === 'primary' || r.cls === 'secondary' || r.cls === 'trunk' || r.cls === 'tertiary')).sort((a, b) => b.p.length - a.p.length);
+  for (const r of roads) {
+    if (seen.has(r.name)) continue;
+    let len = 0;
+    for (let i = 0; i + 3 < r.p.length; i += 2) len += Math.hypot(r.p[i + 2] - r.p[i], r.p[i + 3] - r.p[i + 1]);
+    if (len < 90) continue;
+    const mid = Math.floor(r.p.length / 4) * 2;
+    cand.push({ name: r.name, x: r.p[mid], z: r.p[mid + 1], len });
+    seen.add(r.name);
+  }
+  cand.sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z));
+  const out: typeof cand = [];
+  for (const c of cand) {
+    if (out.length >= 16) break;
+    if (out.every((o) => Math.hypot(o.x - c.x, o.z - c.z) > 140) && Math.hypot(c.x, c.z) > 60) out.push(c);
+  }
+  return out.map((c, i) => ({ id: `blk_${i}`, name: c.name, ...clearPoint(c.x, c.z, 1.2) }));
+})();
 
 const entries: CatalogEntry[] = [];
 const dist = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -92,7 +101,7 @@ for (const p of blockPts) {
 
 // ---- 1a. Saigon landmarks (6)
 for (const l of HUB_LANDMARKS) {
-  const p = { id: `lm_${l.id}`, x: l.x, z: l.z + l.hz + 3 };
+  const p = { id: `lm_${l.id}`, ...clearPoint(l.x, l.z + l.hz + 3, 1.2) };
   const d = dist(p, { x: 0, z: 0 });
   add(
     `x_landmark_${l.id}`,
@@ -112,7 +121,7 @@ for (const l of WORLD_LAYOUT.landmarks) {
     `Journey to ${l.name}`,
     'Explore',
     25 + Math.round(d / 4),
-    { kind: 'visit', points: [{ id: l.id, x: l.x, z: l.z }], ordered: false, radius: 4.5, text: `Travel to ${l.name} (gold beacon). It is ${Math.round(d)} m from the plaza: follow the roads and cross the bridges.` },
+    { kind: 'visit', points: [{ id: l.id, ...clearPoint(l.x, l.z + l.hz + 3, 1.2) }], ordered: false, radius: 4.5, text: `Travel to ${l.name} (gold beacon). It is ${Math.round(d)} m from the plaza: follow the roads and cross the bridges.` },
     O.visit(l.id),
   );
 }
@@ -121,7 +130,7 @@ for (const l of WORLD_LAYOUT.landmarks) {
 for (const [dId, label] of [['d3', 'District 3'], ['binh_thanh', 'Bình Thạnh'], ['d2', 'District 2 / Thủ Đức'], ['riverside', 'the Saigon Riverside']] as const) {
   const pts = WORLD_LAYOUT.districtLandmarks
     .filter((l) => l.district === dId)
-    .map((l) => WORLD_LAYOUT.landmarks.find((m) => m.id === l.id)!)
+    .map((l) => ({ id: l.id, name: l.name, ...clearPoint(l.x, l.z + l.hz + 3, 1.2) }))
     .slice(0, 5);
   if (pts.length < 2) continue;
   add(
@@ -189,6 +198,32 @@ social.forEach(([name, kind, who, n, distinct, text], i) => {
     12 + n * (kind === 'interact' ? 4 : 5),
     { kind, who, target: n, distinct, text, replies } as MissionSpec,
     kind === 'interact' ? O.talk(`s${i}`, n) : O.bark(`s${i}`, n),
+  );
+});
+
+// ---- 3b. Befriend: talk (K) to the same person 3 times to become friends (+XP each, plus the mission reward)
+const befriends: [string, any, number, string][] = [
+  ['Make a Friend', 'any', 1, 'Talk (K) to the same person 3 times to become friends.'],
+  ['Three New Friends', 'any', 3, 'Befriend 3 different people. Talk (K) to each one 3 times.'],
+  ['Friend of the Street', 'any', 5, 'Befriend 5 different people. Talk (K) to each one 3 times.'],
+  ['Best Friend Forever', 'any', 10, 'Befriend 10 different people. Talk (K) to each one 3 times.'],
+  ['Everybody Knows Your Name', 'any', 20, 'Befriend 20 different people across the city.'],
+  ['Neighbor Besties', 'neighbor', 3, 'Befriend 3 neighbors (K x3 each).'],
+  ['Tourist Pals', 'tourist', 2, 'Befriend 2 tourists (K x3 each).'],
+  ['Vendor Buddy', 'vendor', 1, 'Befriend a street vendor (K x3).'],
+  ['Pagoda Companion', 'monk', 2, 'Befriend 2 monks (K x3 each).'],
+  ['Study Buddies', 'student', 3, 'Befriend 3 students (K x3 each).'],
+  ['Xe Om Crew', 'driver', 3, 'Befriend 3 xe ôm drivers (K x3 each).'],
+  ['Mailman\'s Pal', 'mailman', 1, 'Befriend the mailman (K x3).'],
+];
+befriends.forEach(([name, who, n, text], i) => {
+  add(
+    `x_friend_${i + 1}`,
+    name,
+    'Social',
+    20 + n * 12,
+    { kind: 'befriend', who, target: n, text } as MissionSpec,
+    O.talk(`f${i}`, n),
   );
 });
 
@@ -281,21 +316,22 @@ for (const n of [2, 3, 4, 6]) {
     O.pee(`p${n}`, n),
   );
 }
-const quad = (sx: number, sz: number) => HUB_POLES.filter((p) => Math.sign(p.x) === sx && Math.sign(p.z) === sz).map((p) => p.id);
-for (const [name, ids] of [
-  ['Northeast Hydrants', quad(1, -1)],
-  ['Northwest Hydrants', quad(-1, -1)],
-  ['Southeast Hydrants', quad(1, 1)],
-  ['Southwest Hydrants', quad(-1, 1)],
-] as [string, string[]][]) {
-  if (!ids.length) continue;
+// Hydrants in pairs by compass direction from the plaza (north is up on the map, so z < 0).
+const byAngle = [...HUB_POLES].sort((a, b) => Math.atan2(a.z, a.x) - Math.atan2(b.z, b.x));
+const compass = (x: number, z: number) => {
+  const deg = ((Math.atan2(-z, x) * 180) / Math.PI + 360) % 360; // 0 = east, 90 = north
+  return ['East', 'Northeast', 'North', 'Northwest', 'West', 'Southwest', 'South', 'Southeast'][Math.round(deg / 45) % 8];
+};
+for (let k = 0; k + 1 < byAngle.length; k += 2) {
+  const pair = [byAngle[k], byAngle[k + 1]];
+  const name = `${compass((pair[0].x + pair[1].x) / 2, (pair[0].z + pair[1].z) / 2)} Hydrants`;
   add(
     `x_pee_${name.toLowerCase().replace(/ /g, '_')}`,
     `Mark the ${name}`,
     'Hydrants',
-    15 + ids.length * 10,
-    { kind: 'pee', target: ids.length, poles: ids, text: `Mark every hydrant in the ${name.replace(' Hydrants', '')} quarter (marked on the map).` },
-    O.pee(`pq_${name}`, ids.length),
+    15 + pair.length * 10,
+    { kind: 'pee', target: pair.length, poles: pair.map((p) => p.id), text: `Mark both hydrants on the ${name.replace(' Hydrants', '').toLowerCase()} side of the plaza (marked on the map).` },
+    O.pee(`pq_${name}`, pair.length),
   );
 }
 void poleIds;
@@ -329,7 +365,7 @@ mudSpots.forEach((p, i) => {
     `Roll Near ${p.name}`,
     'Nature',
     14 + i * 3,
-    { kind: 'interactPoint', points: [{ id: `mudx_${i}`, x: p.x, z: p.z }], target: 1, text: `Go to the marker at ${p.name} and press K to roll in the grass.`, reply: 'Rolled in it. Maximum dirt achieved.' } as MissionSpec,
+    { kind: 'interactPoint', points: [{ id: `mudx_${i}`, x: p.x, z: p.z }], target: 1, text: `Go to the marker at ${p.name} and press K to roll in the dirt.`, reply: 'Rolled in it. Maximum dirt achieved.' } as MissionSpec,
     O.visit(`m${i}`),
   );
 });
@@ -340,7 +376,7 @@ for (let i = 0; i < 2; i++) {
     `Thirsty Walk ${i + 1}`,
     'Nature',
     18,
-    { kind: 'visit', points: [{ id: `wx_${i}`, x: bowl.x, z: bowl.z }], ordered: false, radius: 3, text: `Get to the water bowl on the ${i === 0 ? 'east' : 'south'} road (marker) for a drink.` },
+    { kind: 'visit', points: [{ id: `wx_${i}`, x: bowl.x, z: bowl.z }], ordered: false, radius: 3, text: `Get to the water bowl on the ${i === 0 ? 'east' : 'west'} side of the plaza (marker) for a drink.` },
     O.visit(`w${i}`),
   );
 }

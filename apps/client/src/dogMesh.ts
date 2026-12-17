@@ -34,7 +34,15 @@ function colorFor(id: string): THREE.Color {
   return new THREE.Color().setHSL((h % 360) / 360, 0.45, 0.55);
 }
 
+const labelTex = new Map<string, THREE.Texture>();
 function nameSprite(text: string, color: string): THREE.Sprite {
+  const cached = labelTex.get(`${text}|${color}`);
+  if (cached) {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: cached, depthTest: false, transparent: true }));
+    s.scale.set(2.4, 0.4, 1);
+    s.renderOrder = 10;
+    return s;
+  }
   const c = document.createElement('canvas');
   c.width = 384;
   c.height = 64;
@@ -47,6 +55,7 @@ function nameSprite(text: string, color: string): THREE.Sprite {
   g.fillStyle = color;
   g.fillText(text, 192, 40);
   const tex = new THREE.CanvasTexture(c);
+  labelTex.set(`${text}|${color}`, tex);
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
   s.scale.set(2.4, 0.4, 1);
   s.renderOrder = 10;
@@ -176,39 +185,54 @@ const ROLE_STYLE: Record<string, { shirt: number; pants: number; hat?: number; l
 const SKIN = [0xf1c8a0, 0xd9a273, 0xa8744a, 0x7a4e2d];
 
 /** A simple box-built person (~1.75 m). Reuses DogView: legs = [legL, legR, armL, armR]. */
+const humanMats = new Map<string, THREE.MeshStandardMaterial>();
+const stdMat = (color: number, rough = 0.9) => {
+  const k = `${color}|${rough}`;
+  let m = humanMats.get(k);
+  if (!m) humanMats.set(k, (m = new THREE.MeshStandardMaterial({ color, roughness: rough })));
+  return m;
+};
+const humanGeos = new Map<string, THREE.BufferGeometry>();
+const boxGeo = (w: number, h: number, d: number, limb = false) => {
+  const k = `${w}|${h}|${d}|${limb}`;
+  let g = humanGeos.get(k);
+  if (!g) {
+    g = new THREE.BoxGeometry(w, h, d);
+    if (limb) g.translate(0, -h / 2, 0);
+    humanGeos.set(k, g);
+  }
+  return g;
+};
+const eyeMat = new THREE.MeshBasicMaterial({ color: 0x111111 });
+
 export function createHumanMesh(id: string, role: string, name: string): DogView {
   const st = ROLE_STYLE[role] ?? ROLE_STYLE.neighbor;
   let h = 0;
   for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   const shirtColor = role === 'neighbor' ? new THREE.Color().setHSL((h % 360) / 360, 0.5, 0.5) : new THREE.Color(st.shirt);
-  const skin = new THREE.MeshStandardMaterial({ color: SKIN[h % SKIN.length], roughness: 0.8 });
-  const shirt = new THREE.MeshStandardMaterial({ color: shirtColor, roughness: 0.9 });
-  const pants = new THREE.MeshStandardMaterial({ color: st.pants, roughness: 0.9 });
-  const hair = new THREE.MeshStandardMaterial({ color: [0x2a1d14, 0x5a3a1e, 0xc9a45a, 0x1a1a1a][(h >> 3) % 4] });
+  const skin = stdMat(SKIN[h % SKIN.length], 0.8);
+  const shirt = stdMat(shirtColor.getHex());
+  const pants = stdMat(st.pants);
+  const hair = stdMat([0x2a1d14, 0x5a3a1e, 0xc9a45a, 0x1a1a1a][(h >> 3) % 4], 1);
 
   const group = new THREE.Group();
   const model = new THREE.Group();
   group.add(model);
-  const box = (w: number, hh: number, d: number, m: THREE.Material, x: number, y: number, z: number) => {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, hh, d), m);
+  const box = (w: number, hh: number, d: number, m: THREE.Material, x: number, y: number, z: number, isLimb = false) => {
+    const mesh = new THREE.Mesh(boxGeo(w, hh, d, isLimb), m);
     mesh.position.set(x, y, z);
     mesh.castShadow = true;
     model.add(mesh);
     return mesh;
   };
-  const limb = (w: number, len: number, m: THREE.Material, x: number, y: number) => {
-    const mesh = box(w, len, w, m, x, y, 0);
-    mesh.geometry.translate(0, -len / 2, 0);
-    mesh.position.y = y;
-    return mesh;
-  };
+  const limb = (w: number, len: number, m: THREE.Material, x: number, y: number) => box(w, len, w, m, x, y, 0, true);
   box(0.42, 0.62, 0.24, shirt, 0, 1.16, 0); // torso
   box(0.2, 0.22, 0.2, skin, 0, 1.6, 0); // head
   box(0.22, 0.08, 0.22, hair, 0, 1.73, -0.01);
-  box(0.04, 0.04, 0.03, new THREE.MeshBasicMaterial({ color: 0x111111 }), -0.05, 1.62, 0.105);
-  box(0.04, 0.04, 0.03, new THREE.MeshBasicMaterial({ color: 0x111111 }), 0.05, 1.62, 0.105);
+  box(0.04, 0.04, 0.03, eyeMat, -0.05, 1.62, 0.105);
+  box(0.04, 0.04, 0.03, eyeMat, 0.05, 1.62, 0.105);
   if (st.hat) {
-    const hatMat = new THREE.MeshStandardMaterial({ color: st.hat });
+    const hatMat = stdMat(st.hat, 1);
     box(0.26, 0.07, 0.26, hatMat, 0, 1.76, 0);
     box(0.34, 0.02, 0.34, hatMat, 0, 1.73, 0.02);
   }

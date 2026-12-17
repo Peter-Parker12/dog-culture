@@ -198,7 +198,12 @@ interface Remote {
   champion: boolean;
   name: string;
   buf: Snap[];
-  view: DogView;
+  /** Created lazily: only things near the player get a mesh (hundreds of people and cars would otherwise be drawn). */
+  view: DogView | null;
+  pos: THREE.Vector3;
+  temperament: string;
+  hpFrac: number;
+  isPlayer: boolean;
   target: THREE.Vector3;
   targetYaw: number;
   breedId: string;
@@ -207,6 +212,21 @@ interface Remote {
   status: string;
 }
 const remotes = new Map<string, Remote>();
+const VIEW_SPAWN_M = 150;
+const VIEW_DROP_M = 185;
+function makeView(id: string, r: Remote): DogView {
+  const dog = { name: r.name, temperament: r.temperament, champion: r.champion, kind: r.kind };
+  const view =
+    r.kind === 'vehicle'
+      ? String(r.name).startsWith('bike') ? createBikeMesh(Number(String(r.name).replace('bike', '')) || 0) : createCarMesh(Number(String(r.name).replace('car', '')) || 0)
+      : r.kind === 'human' ? createHumanMesh(id, r.temperament, r.name)
+      : createDogMesh(getBreed(r.breedId), lookFor(dog));
+  view.group.position.copy(r.pos);
+  view.label.visible = settings.nameTags;
+  if (r.kind !== 'human' && r.kind !== 'vehicle') setHpBar(view, r.hpFrac, r.isPlayer);
+  scene.add(view.group);
+  return view;
+}
 let room: Room | null = null;
 let myId = '';
 let myBreedId = 'mutt';
@@ -335,11 +355,8 @@ function syncRemotes(state: any) {
     seen.add(id);
     let r = remotes.get(id);
     if (!r || r.breedId !== dog.breedId) {
-      if (r) scene.remove(r.view.group);
-      const view = dog.kind === 'vehicle' ? (String(dog.name).startsWith('bike') ? createBikeMesh(Number(String(dog.name).replace('bike', '')) || 0) : createCarMesh(Number(String(dog.name).replace('car', '')) || 0)) : dog.kind === 'human' ? createHumanMesh(id, dog.temperament, dog.name) : createDogMesh(getBreed(dog.breedId), lookFor(dog));
-      view.group.position.set(dog.x, dog.y, dog.z);
-      scene.add(view.group);
-      r = { role: dog.kind === 'human' ? dog.temperament : '', champion: !!dog.champion, name: dog.name, buf: [], view, target: new THREE.Vector3(), targetYaw: dog.yaw, breedId: dog.breedId, kind: dog.kind, anim: 'idle', status: 'alive' };
+      if (r?.view) scene.remove(r.view.group);
+      r = { role: dog.kind === 'human' ? dog.temperament : '', champion: !!dog.champion, name: dog.name, buf: [], view: null, pos: new THREE.Vector3(dog.x, dog.y, dog.z), temperament: dog.temperament, hpFrac: 1, isPlayer: dog.kind === 'player', target: new THREE.Vector3(), targetYaw: dog.yaw, breedId: dog.breedId, kind: dog.kind, anim: 'idle', status: 'alive' };
       remotes.set(id, r);
     }
     r.target.set(dog.x, dog.y, dog.z);
@@ -348,11 +365,14 @@ function syncRemotes(state: any) {
     if (r.buf.length > 12) r.buf.shift();
     r.anim = dog.anim;
     r.status = dog.status;
-    if (dog.kind !== 'human' && dog.kind !== 'vehicle') setHpBar(r.view, dog.hp / dog.maxHp, dog.kind === 'player');
+    if (dog.kind !== 'human' && dog.kind !== 'vehicle') {
+      r.hpFrac = dog.hp / dog.maxHp;
+      if (r.view) setHpBar(r.view, r.hpFrac, r.isPlayer);
+    }
   });
   for (const [id, r] of remotes) {
     if (!seen.has(id)) {
-      scene.remove(r.view.group);
+      if (r.view) scene.remove(r.view.group);
       remotes.delete(id);
     }
   }
@@ -362,7 +382,7 @@ function syncRemotes(state: any) {
 function dogPosition(id: string): THREE.Vector3 | null {
   if (id === myId) return myView ? myView.group.position.clone().setY(myView.group.position.y + 1.2) : null;
   const r = remotes.get(id);
-  return r ? r.view.group.position.clone().setY(r.view.group.position.y + 1.2) : null;
+  return r ? r.pos.clone().setY(r.pos.y + 1.2) : null;
 }
 
 function wireEvents(r: Room) {
@@ -527,9 +547,7 @@ function frame(now: number) {
   // Remote dogs: render ~100 ms in the past and interpolate between the two surrounding snapshots,
   // so 20 Hz server updates look like smooth motion instead of stepping.
   const renderT = performance.now() - INTERP_DELAY_MS;
-  for (const r of remotes.values()) {
-    const g = r.view.group;
-    const before = g.position.clone();
+  for (const [rid, r] of remotes) {
     const buf = r.buf;
     if (buf.length === 0) continue;
     let i = buf.length - 1;
@@ -541,14 +559,25 @@ function frame(now: number) {
     // A big jump between snapshots is a teleport (car wrapping at the map edge): don't slide across the map.
     const jump = Math.hypot(b.x - a.x, b.z - a.z) > 20;
     const ff = jump ? (f < 0.5 ? 0 : 1) : f;
-    const nx = a.x + (b.x - a.x) * ff;
-    const ny = a.y + (b.y - a.y) * ff;
-    const nz = a.z + (b.z - a.z) * ff;
-    g.position.set(nx, ny, nz);
+    const ox = r.pos.x;
+    const oz = r.pos.z;
+    r.pos.set(a.x + (b.x - a.x) * ff, a.y + (b.y - a.y) * ff, a.z + (b.z - a.z) * ff);
+    // Only things near the player exist as meshes.
+    const near = Math.hypot(r.pos.x - px, r.pos.z - pz);
+    if (!r.view) {
+      if (near > VIEW_SPAWN_M) continue;
+      r.view = makeView(rid, r);
+    } else if (near > VIEW_DROP_M) {
+      scene.remove(r.view.group);
+      r.view = null;
+      continue;
+    }
+    const g = r.view.group;
+    g.position.copy(r.pos);
     let dy = a.yaw + Math.atan2(Math.sin(b.yaw - a.yaw), Math.cos(b.yaw - a.yaw)) * f - g.rotation.y;
     dy = Math.atan2(Math.sin(dy), Math.cos(dy));
     g.rotation.y += dy * (1 - Math.exp(-dt * 20));
-    const spd = g.position.distanceTo(before) / Math.max(dt, 1e-4);
+    const spd = Math.hypot(r.pos.x - ox, r.pos.z - oz) / Math.max(dt, 1e-4);
     if (r.kind === 'vehicle') {
       // cars: plain rigid motion
     } else if (r.kind === 'human') animateHuman(r.view, spd, dt, r.anim);
@@ -583,7 +612,8 @@ function frame(now: number) {
   camera.updateProjectionMatrix();
   const dots: MapDot[] = [];
   for (const r of remotes.values()) {
-    const g = r.view.group.position;
+    const g = r.pos;
+    if (Math.abs(g.x - px) > 120 || Math.abs(g.z - pz) > 120) continue; // off the minimap
     const isTarget = !!mission.role && (mission.role === 'champion' ? r.champion : r.kind === 'human' && (mission.role === 'any' || mission.role === r.role));
     if (r.kind === 'vehicle') {
       dots.push({ x: g.x, z: g.z, color: '#f0a030' });
@@ -596,7 +626,7 @@ function frame(now: number) {
   hub.setShadows(settings.shadows);
   renderer.shadowMap.enabled = settings.shadows;
   if (myView) myView.label.visible = settings.nameTags;
-  for (const r of remotes.values()) r.view.label.visible = settings.nameTags;
+  for (const r of remotes.values()) if (r.view) r.view.label.visible = settings.nameTags;
   const zone = zoneAt(px, pz);
   if (zone !== currentZone) {
     if (currentZone) banner(zone);
@@ -642,4 +672,16 @@ function frame(now: number) {
 }
 
 connect();
+// Compile every shader up front (no hitch on the first frames), then lift the loading screen.
+renderer.compile(scene, camera);
+{
+  const loading = document.getElementById('loading');
+  const finish = () => {
+    loading?.classList.add('done');
+    setTimeout(() => loading?.remove(), 600);
+  };
+  let frames = 0;
+  const wait = () => (room || ++frames > 600 ? (frames = 0, requestAnimationFrame(() => requestAnimationFrame(finish))) : requestAnimationFrame(wait));
+  requestAnimationFrame(wait);
+}
 requestAnimationFrame(frame);

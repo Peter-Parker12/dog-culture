@@ -62,9 +62,18 @@
       #settings button { font: 600 14px system-ui, sans-serif; padding: 8px 14px; border-radius: 9px; border: 1px solid rgba(0,0,0,.25); background: #fff; cursor: pointer; }
       #settings button.primary { background: #2f7fd6; color: #fff; border-color: #2f7fd6; }
       #help { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); color: #1b2733; font-size: 13px; background: rgba(255,255,255,.65); padding: 6px 12px; border-radius: 8px; }
+      #loading { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; background: linear-gradient(#274a73, #9ccaf0); color: #fff; font-family: system-ui, sans-serif; transition: opacity 0.5s; }
+      #loading.done { opacity: 0; pointer-events: none; }
+      #osm { position: fixed; right: 6px; bottom: 4px; z-index: 5; font: 10px system-ui, sans-serif; color: rgba(255,255,255,.75); text-shadow: 0 1px 2px rgba(0,0,0,.6); pointer-events: none; }
+      #loading h1 { margin: 0; font-size: 28px; letter-spacing: 0.04em; text-shadow: 0 2px 8px rgba(0,0,0,.4); }
+      #loading p { margin: 0; opacity: 0.85; font-size: 14px; }
+      #loading .spin { width: 42px; height: 42px; border-radius: 50%; border: 5px solid rgba(255,255,255,.3); border-top-color: #fff; animation: loadspin 0.9s linear infinite; }
+      @keyframes loadspin { to { transform: rotate(360deg); } }
     </style>
   </head>
   <body>
+    <div id="osm">Map data © OpenStreetMap contributors (ODbL)</div>
+    <div id="loading"><h1>Dog Culture · Sài Gòn</h1><div class="spin"></div><p id="loadmsg">Building the city…</p></div>
     <div id="hud">
       <div class="name" id="who">Connecting...</div>
       <div class="bar" id="hp"><i></i></div>
@@ -82,6 +91,9 @@
     <button id="gear" title="Settings (Esc)">⚙ Settings</button>
     <div id="fps"></div>
     <div id="help"><b>↑</b> walk · <b>← →</b> turn · <b>↓</b> back up · Shift sprint · Space jump · <b>J</b> bite · <b>K</b> talk to people · <b>E</b> mark hydrant · <b>Q</b> bark · <b>M</b> missions · <b>C</b> camera · <b>Esc</b> settings · Walk over food to eat it</div>
-    <script type="module" src="/src/main.ts"></script>
+    <script type="module">
+      // Let the loading screen paint before the heavy world build starts.
+      requestAnimationFrame(() => setTimeout(() => import('/src/main.ts'), 30));
+    </script>
   </body>
 </html>

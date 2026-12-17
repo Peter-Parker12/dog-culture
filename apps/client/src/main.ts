@@ -19,6 +19,9 @@ import {
 } from '@dog/shared';
 import { TEMPERAMENT_COLOR, animateDog, createDogMesh, setHpBar, type DogView } from './dogMesh';
 import { buildHub } from './hub';
+import { settings, changed, onSettingsChange } from './settings';
+import { initSettingsUi } from './settingsUi';
+import { drawMinimap, type MapDot } from './minimap';
 
 // Production: same origin as the page (works behind HTTPS tunnels). Dev: local server.
 const SERVER_URL =
@@ -27,6 +30,11 @@ const SERVER_URL =
 
 // ---------- renderer / scene ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true });
+function applyQuality() {
+  const ratio = settings.quality === 'low' ? 0.6 : settings.quality === 'medium' ? Math.min(devicePixelRatio, 1) : Math.min(devicePixelRatio, 2);
+  renderer.setPixelRatio(ratio);
+  renderer.setSize(innerWidth, innerHeight);
+}
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
@@ -87,29 +95,44 @@ function floatText(text: string, pos: THREE.Vector3, mine: boolean) {
 
 // ---------- input ----------
 const keys = new Set<string>();
-// Camera modes. 'front': camera sits in front of the dog and swings around as it turns, so you always
-// see its face; A/D steer, W walks, S turns around. 'chase': classic camera behind the dog (C toggles).
-type CamMode = 'front' | 'chase';
-let camMode: CamMode = 'front';
-const TURN_RATE = 2.6; // rad/s while A/D held
-let heading = 0; // the dog's steering heading in front mode (0 faces +z)
+// Camera modes (both steer by heading: A/D turn, W walks, S turns around, C switches view).
+//  'follow': first-person-style. The camera sits behind and above the dog and looks where the dog is heading,
+//            at a point ahead of it, so the dog sits low in the frame instead of dead center.
+//  'front':  camera sits in front of the dog so you always see its face.
+let heading = 0; // the dog's steering heading (0 faces +z)
 let lastSentHeading = 0;
-let camYaw = 0; // chase mode: camera forward yaw
 let camAz = 0; // where the camera currently sits around the dog (azimuth, 0 = +z side)
 let camDist = 4;
-let camPitch = 0.3;
+let camPitch = settings.camHeight;
 let jumpQueued = false;
 function toggleCamera() {
-  if (camMode === 'front') {
-    camMode = 'chase';
-    camYaw = cur.yaw; // keep the dog's facing as the camera forward
-  } else {
-    camMode = 'front';
-    heading = cur.yaw;
-  }
-  toast(camMode === 'front' ? 'Camera: front view (A/D steer, S turn around)' : 'Camera: behind view (WASD relative to camera)');
+  settings.cameraMode = settings.cameraMode === 'follow' ? 'front' : 'follow';
+  changed();
+  toast(settings.cameraMode === 'follow' ? 'Camera: looking where you head' : 'Camera: front view (see its face)');
 }
 const locked = () => document.pointerLockElement === renderer.domElement;
+const settingsUi = initSettingsUi(() => renderer.domElement.requestPointerLock());
+document.getElementById('gear')!.addEventListener('click', () => {
+  document.exitPointerLock();
+  settingsUi.open();
+});
+// Releasing the mouse (Esc) opens the panel; keep keys from sticking while it is open.
+document.addEventListener('pointerlockchange', () => {
+  if (!locked()) {
+    keys.clear();
+    if (!settingsUi.isOpen()) settingsUi.open();
+  }
+});
+const fpsEl = document.getElementById('fps')!;
+const helpEl = document.getElementById('help');
+function applySettings() {
+  applyQuality();
+  if (helpEl) helpEl.style.display = settings.showHelp ? '' : 'none';
+  fpsEl.style.display = settings.showFps ? 'block' : 'none';
+  camPitch = settings.camHeight;
+}
+onSettingsChange(applySettings);
+applySettings();
 addEventListener('keydown', (e) => {
   keys.add(e.code);
   if (e.code === 'Space') {
@@ -118,7 +141,8 @@ addEventListener('keydown', (e) => {
   }
   if (e.code === 'KeyE' && !e.repeat) sendAction('pee');
   if (e.code === 'KeyC' && !e.repeat) toggleCamera();
-  if (e.code === 'KeyS' && !e.repeat && camMode === 'front') heading += Math.PI; // u-turn
+  if (e.code === 'KeyS' && !e.repeat) heading += Math.PI; // u-turn
+  if (e.code === 'Escape') settingsUi.open();
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
 renderer.domElement.addEventListener('mousedown', (e) => {
@@ -130,9 +154,11 @@ renderer.domElement.addEventListener('mousedown', (e) => {
 });
 addEventListener('mousemove', (e) => {
   if (!locked()) return;
-  if (camMode === 'front') heading += e.movementX * 0.0025; // mouse right = toward screen right
-  else camYaw -= e.movementX * 0.0025;
-  camPitch = Math.min(1.05, Math.max(-0.2, camPitch + e.movementY * 0.0025));
+  const k = 0.0025 * settings.sensitivity;
+  // Follow: mouse right turns the dog right (heading falls). Front: the view is mirrored.
+  heading += (settings.cameraMode === 'follow' ? -1 : 1) * e.movementX * k;
+  camPitch = Math.min(1.05, Math.max(-0.2, camPitch + (settings.invertY ? -1 : 1) * e.movementY * k));
+  settings.camHeight = camPitch;
 });
 
 // ---------- game state ----------
@@ -196,23 +222,13 @@ function gatherInput(): MoveInput {
   const jump = jumpQueued || keys.has('Space');
   jumpQueued = false;
   const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
-  if (camMode === 'front') {
-    // The camera looks back at the dog, so screen-right is the dog's left: D raises the heading.
-    heading += ((right ? 1 : 0) - (left ? 1 : 0)) * TURN_RATE * INPUT_DT;
-    // A tiny forward nudge lets the server apply the new facing while standing still.
-    const turning = heading !== lastSentHeading;
-    lastSentHeading = heading;
-    return { seq: ++seq, dt: INPUT_DT, moveX: 0, moveZ: up ? 1 : turning ? 0.002 : 0, yaw: heading, sprint, jump };
-  }
-  return {
-    seq: ++seq,
-    dt: INPUT_DT,
-    moveX: (right ? 1 : 0) - (left ? 1 : 0),
-    moveZ: (up ? 1 : 0) - (down ? 1 : 0),
-    yaw: camYaw,
-    sprint,
-    jump,
-  };
+  // Follow: camera faces the way the dog heads, so D (screen right) lowers the heading. Front view is mirrored.
+  const steer = (right ? 1 : 0) - (left ? 1 : 0);
+  heading += (settings.cameraMode === 'follow' ? -steer : steer) * settings.turnRate * INPUT_DT;
+  // A tiny forward nudge lets the server apply the new facing while standing still.
+  const turning = heading !== lastSentHeading;
+  lastSentHeading = heading;
+  return { seq: ++seq, dt: INPUT_DT, moveX: 0, moveZ: up ? 1 : turning ? 0.002 : 0, yaw: heading, sprint, jump };
 }
 
 function reconcile(server: any) {
@@ -317,7 +333,8 @@ function wireEvents(r: Room) {
   r.onMessage(S2C.notice, (m: { text: string }) => toast(m.text));
   r.onMessage(S2C.downed, () => {});
   r.onMessage(S2C.respawn, () => {});
-  r.onMessage(S2C.missionUpdate, (m: { missionId: string; progress: number; target: number }) => {
+  r.onMessage(S2C.missionUpdate, (m: { missionId: string; progress: number; target: number; marked?: string[] }) => {
+    markedPoles = new Set(m.marked ?? []);
     $('mission').innerHTML = `<b>Mark Your Territory</b>Poles marked: ${m.progress}/${m.target}<br /><small>Stand by a red hydrant (yellow ring) and press E</small>`;
   });
   r.onMessage(S2C.missionComplete, (m: { xp: number }) => {
@@ -329,7 +346,8 @@ function wireEvents(r: Room) {
 async function connect() {
   try {
     const client = new Client(SERVER_URL);
-    const name = localStorage.getItem('dogName') ?? `Mutt-${Math.floor(1000 + Math.random() * 9000)}`;
+    const name = settings.dogName || `Mutt-${Math.floor(1000 + Math.random() * 9000)}`;
+    settings.dogName = name;
     localStorage.setItem('dogName', name);
     room = await client.joinOrCreate('region', { regionId: 'hub', name, protocol: PROTOCOL_VERSION });
     myId = room.sessionId;
@@ -366,6 +384,9 @@ function clampCameraDistance(t: THREE.Vector3, dx: number, dy: number, dz: numbe
 
 // ---------- main loop ----------
 const tmp = new THREE.Vector3();
+let markedPoles = new Set<string>();
+let fpsAcc = 0;
+let fpsN = 0;
 function frame(now: number) {
   const dt = Math.min(0.1, (now - lastTime) / 1000);
   lastTime = now;
@@ -408,13 +429,14 @@ function frame(now: number) {
     animateDog(r.view, g.position.distanceTo(before) / Math.max(dt, 1e-4), dt, now / 1000, r.anim, r.status);
   }
 
-  // Camera: orbit position around the dog. Front mode keeps it ahead of the dog (always its face);
-  // chase mode keeps it behind. Azimuth follows smoothly, distance shrinks to avoid walls.
-  const desiredAz = camMode === 'front' ? heading : camYaw + Math.PI;
+  // Camera: orbit the dog. Follow keeps it behind and looks at a point ahead of the dog (dog sits low in frame);
+  // front keeps it ahead of the dog. Azimuth follows smoothly, distance shrinks to avoid walls.
+  const follow = settings.cameraMode === 'follow';
+  const desiredAz = follow ? heading + Math.PI : heading;
   let dAz = desiredAz - camAz;
   dAz = Math.atan2(Math.sin(dAz), Math.cos(dAz));
-  camAz += dAz * (1 - Math.exp(-dt * (camMode === 'front' ? 6 : 22)));
-  const wanted = camMode === 'front' ? 2.5 + scale * 1.2 : (2.8 + scale) * (1 + camPitch * 0.15);
+  camAz += dAz * (1 - Math.exp(-dt * (follow ? 12 : 6)));
+  const wanted = (settings.camDistance + (scale - 1) * 1.2) * (follow ? 1 + camPitch * 0.15 : 0.85);
   const target = new THREE.Vector3(px, py + 0.55 * scale + 0.3, pz);
   const cp = Math.cos(camPitch);
   const dirX = Math.sin(camAz) * cp;
@@ -423,10 +445,35 @@ function frame(now: number) {
   const allowed = clampCameraDistance(target, dirX, dirY, dirZ, wanted);
   camDist += (allowed - camDist) * (1 - Math.exp(-dt * (allowed < camDist ? 25 : 3)));
   camera.position.set(target.x + dirX * camDist, Math.max(0.45, target.y + dirY * camDist), target.z + dirZ * camDist);
-  camera.lookAt(target.x, target.y + 0.1, target.z);
+  if (follow) {
+    // Look along the camera's own heading, well ahead of the dog.
+    const ahead = 7 + camDist;
+    camera.lookAt(camera.position.x - Math.sin(camAz) * ahead, target.y + 0.6 - camPitch * 2, camera.position.z - Math.cos(camAz) * ahead);
+  } else {
+    camera.lookAt(target.x, target.y + 0.1, target.z);
+  }
   const sprinting = keys.has('ShiftLeft') && mySpeed > 1;
-  camera.fov += ((sprinting ? 75 : 65) - camera.fov) * Math.min(1, dt * 6);
+  camera.fov += ((settings.fov + (sprinting ? 8 : 0)) - camera.fov) * Math.min(1, dt * 6);
   camera.updateProjectionMatrix();
+  const dots: MapDot[] = [];
+  for (const r of remotes.values()) {
+    const g = r.view.group.position;
+    dots.push({ x: g.x, z: g.z, color: r.kind === 'npc' ? '#e8574a' : '#4aa3ff' });
+  }
+  drawMinimap(px, pz, heading, dots, markedPoles, now / 1000);
+  hub.setShadows(settings.shadows);
+  renderer.shadowMap.enabled = settings.shadows;
+  if (myView) myView.label.visible = settings.nameTags;
+  for (const r of remotes.values()) r.view.label.visible = settings.nameTags;
+  if (settings.showFps) {
+    fpsAcc += dt;
+    fpsN++;
+    if (fpsAcc > 0.5) {
+      fpsEl.textContent = `${Math.round(fpsN / fpsAcc)} FPS`;
+      fpsAcc = 0;
+      fpsN = 0;
+    }
+  }
   hub.update(dt, now / 1000, target);
 
   // Floating damage numbers

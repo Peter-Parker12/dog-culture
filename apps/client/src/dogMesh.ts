@@ -7,6 +7,7 @@ export interface DogView {
   legs: THREE.Mesh[];
   tail: THREE.Mesh;
   mats: THREE.MeshStandardMaterial[];
+  label: THREE.Sprite;
   hpBg: THREE.Sprite;
   hpFg: THREE.Sprite;
   hpWidth: number;
@@ -118,7 +119,7 @@ export function createDogMesh(breed: Breed, look: DogLook): DogView {
   hpBg.visible = hpFg.visible = !!look.showHp;
   group.add(hpBg, hpFg);
 
-  return { group, model, legs, tail, mats: [coat, dark], hpBg, hpFg, hpWidth, walkPhase: 0, scale };
+  return { group, model, legs, tail, mats: [coat, dark], label: sprite, hpBg, hpFg, hpWidth, walkPhase: 0, scale };
 }
 
 export function setHpBar(v: DogView, frac: number, alwaysShow: boolean) {

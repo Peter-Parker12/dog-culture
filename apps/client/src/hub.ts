@@ -48,6 +48,7 @@ import {
 export interface HubHandle {
   /** Call every frame. `focus` is where the shadow camera and sun should follow. */
   update(dt: number, time: number, focus: THREE.Vector3): void;
+  setShadows(on: boolean): void;
 }
 
 const SUN_OFFSET = new THREE.Vector3(60, 110, 45);
@@ -455,6 +456,9 @@ export function buildHub(scene: THREE.Scene): HubHandle {
   const jet = fountain.getObjectByName('fountain-jet') as THREE.Mesh;
   const pool = fountain.getObjectByName('fountain-water') as THREE.Mesh;
   return {
+    setShadows(on) {
+      sun.castShadow = on;
+    },
     update(dt, time, focus) {
       sun.position.set(focus.x + SUN_OFFSET.x, SUN_OFFSET.y, focus.z + SUN_OFFSET.z);
       sun.target.position.set(focus.x, 0, focus.z);

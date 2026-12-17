@@ -545,7 +545,7 @@ Example spawn table:
 
 ## 9. Client
 
-- **Camera (default, front view):** the camera sits in front of the dog and always shows its face. It swings around smoothly as the dog turns. Steering is heading-based: **A/D** turn (screen-right = D), **W** walks forward, **S** is a u-turn, mouse X also steers. **C** toggles the classic behind-the-dog chase camera (camera-relative WASD). Both modes pull in when a building, car or tree is in the way. Pitch −11° to 60°, FOV 65° (→ 75° when sprinting).
+- **Camera (default, follow view):** first-person-style. The camera sits behind and above the dog and always looks the way the dog is heading, at a point ahead of it, so the dog sits low in the frame rather than centered. Steering is heading-based: **A/D** turn (D = right), **W** walks forward, **S** is a u-turn, mouse X also steers. **C** (or Settings) switches to the front view that shows the dog's face. Both modes pull in when a building, car or tree is in the way. **Esc** or the Settings button opens the settings panel (camera distance, FOV, mouse sensitivity, turn speed, invert Y, graphics quality, shadows, name tags, FPS counter, controls bar, dog name), saved in localStorage.
 - **Sniff mode (hold key):** lowers camera to nose level, shows scent trails and highlighted objects within the nose radius.
 - **Controls:** WASD move, Shift sprint, Space jump, C crouch, LMB bite, RMB guard, Q lunge, E interact, F bark, V sniff, Ctrl dodge, 1–4 ability and emotes, M map, Tab party/scoreboard. Gamepad supported.
 - **HUD:** HP and stamina bars, breed and tier, XP bar and Dominance meter (`wins / required`), ability cooldown, mini-map, mission tracker, kill/defeat feed.

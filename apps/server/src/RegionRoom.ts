@@ -371,6 +371,7 @@ export class RegionRoom extends Room<RegionState> {
       objectiveId: 'mark',
       progress: p.mission.marked.size,
       target: objectiveTarget(p.mission.missionId),
+      marked: [...p.mission.marked],
     });
   }
 

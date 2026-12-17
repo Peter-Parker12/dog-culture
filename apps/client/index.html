@@ -27,6 +27,21 @@
       #banner.show { opacity: 1; }
       .dmg { position: fixed; font-weight: 800; font-size: 20px; color: #fff; text-shadow: 0 2px 0 rgba(0,0,0,.7); pointer-events: none; transform: translate(-50%, -50%); }
       .dmg.me { color: #ff6b6b; }
+      #minimap { position: fixed; right: 16px; top: 70px; width: 180px; height: 180px; border-radius: 50%; border: 3px solid rgba(255,255,255,.85); box-shadow: 0 4px 14px rgba(0,0,0,.4); background: #6f9a58; pointer-events: none; }
+      #gear { position: fixed; right: 16px; top: 36px; font: 600 12px system-ui, sans-serif; padding: 4px 10px; border-radius: 8px; border: 1px solid rgba(0,0,0,.25); background: rgba(255,255,255,.75); cursor: pointer; }
+      #fps { position: fixed; right: 16px; bottom: 16px; font: 600 12px ui-monospace, monospace; color: #1b2733; background: rgba(255,255,255,.7); padding: 2px 8px; border-radius: 6px; display: none; }
+      #settings { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(15,25,35,.55); z-index: 20; }
+      #settings.open { display: flex; }
+      #settings .panel { width: min(520px, 94vw); max-height: 88vh; overflow: auto; background: #f7f5ef; border-radius: 14px; padding: 18px 22px; box-shadow: 0 20px 60px rgba(0,0,0,.45); color: #1b2733; }
+      #settings h2 { margin: 0 0 6px; } #settings h3 { margin: 16px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: #5a6672; border-bottom: 1px solid rgba(0,0,0,.12); padding-bottom: 4px; }
+      #settings .row { display: grid; grid-template-columns: 1fr 1.3fr auto; gap: 4px 10px; align-items: center; padding: 5px 0; font-size: 14px; }
+      #settings .row small { grid-column: 2 / 4; color: #6b7783; font-size: 11px; }
+      #settings .row input[type=range] { width: 100%; } #settings .row .val { min-width: 44px; text-align: right; font-variant-numeric: tabular-nums; font-size: 12px; }
+      #settings .row select, #settings .row input[type=text] { grid-column: 2 / 4; padding: 4px 6px; font: inherit; }
+      #settings .row input[type=checkbox] { justify-self: start; width: 18px; height: 18px; }
+      #settings .actions { display: flex; justify-content: space-between; gap: 10px; margin-top: 16px; }
+      #settings button { font: 600 14px system-ui, sans-serif; padding: 8px 14px; border-radius: 9px; border: 1px solid rgba(0,0,0,.25); background: #fff; cursor: pointer; }
+      #settings button.primary { background: #2f7fd6; color: #fff; border-color: #2f7fd6; }
       #help { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); color: #1b2733; font-size: 13px; background: rgba(255,255,255,.65); padding: 6px 12px; border-radius: 8px; }
     </style>
   </head>
@@ -45,7 +60,9 @@
     <div id="down"><div><b>Defeated</b><br />Respawning at Doghouse Alley...</div></div>
     <div id="banner"></div>
     <div id="status"></div>
-    <div id="help">Click to look · <b>W</b> walk · <b>A/D</b> steer · <b>S</b> turn around · Shift sprint · Space jump · <b>Left-click</b> bite · <b>E</b> mark hydrant · <b>C</b> camera · Green circle = safe zone</div>
+    <button id="gear" title="Settings (Esc)">⚙ Settings</button>
+    <div id="fps"></div>
+    <div id="help">Click to look · <b>W</b> walk · <b>A/D</b> steer · <b>S</b> turn around · Shift sprint · Space jump · <b>Left-click</b> bite · <b>E</b> mark hydrant · <b>C</b> camera · <b>Esc</b> settings</div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

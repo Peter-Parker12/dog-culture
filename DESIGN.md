@@ -1,0 +1,673 @@
+# Dog Culture: Design and Build Spec
+
+A 3D multiplayer browser game. Every player starts as the same dog, completes missions or wins fights to evolve through 20 breeds, and explores a compact, zoned city shared with other players and roaming NPC dogs.
+
+This document is the single source of truth for building the **map**, the **characters** and the **backend**. The machine-readable data lives in [data/breeds.json](data/breeds.json). When this document and the data disagree, fix the data and tell the owner.
+
+---
+
+## 0. How to use this document (for AI agents)
+
+1. Read sections 1–2 (vision, stack, repo layout) in full. They apply to every task.
+2. Work from section 11 (work packages). Each package has an ID, inputs, outputs and acceptance criteria. Packages in different tracks (MAP, CHR, BE, CL) can run in parallel because they only meet at the **contracts** in section 3.
+3. Never invent a number that already exists here or in `data/breeds.json`. If a number is missing, pick a sensible default, put it in `packages/shared/src/constants.ts`, and note it in your PR.
+4. Server is authoritative for everything that affects fairness: movement validation, hits, damage, XP, missions, dominance wins. The client never decides an outcome.
+5. All gameplay numbers (cooldowns, damage, XP) are data or constants, never inline magic numbers.
+
+---
+
+## 1. Vision and pillars
+
+- **Start equal, grow different.** Everyone is a Mutt. Breeds are earned, not bought.
+- **Two ways up.** Peaceful (missions → XP) or aggressive (win fights → Dominance). Either one promotes you.
+- **A world with places.** About 2.5 × 2.5 km, divided into 20 breed-themed territories plus a hub. Walled by terrain so it never feels like an empty open world.
+- **Alive.** NPC dogs of every breed roam, play, guard and fight.
+- **Free movement.** No territory restrictions or XP modifiers by location or breed. A territory is only a themed place. Breed abilities (small gaps, swimming, high ledges) are the only reason a place can favor a dog.
+
+Platform: desktop browsers first (WebGL2). Mobile browsers are a stretch goal. View: **3D third-person**.
+
+---
+
+## 2. Tech stack and repo layout
+
+| Layer | Choice |
+|---|---|
+| Language | TypeScript everywhere |
+| Client | Vite, Three.js via React Three Fiber (`@react-three/fiber`, `drei`), Rapier (`@dimforge/rapier3d-compat`), Zustand, Howler |
+| Server | Node 20+, **Colyseus** (rooms and state sync), **Fastify** (REST), Rapier (server-side collision) |
+| NPC navigation | `recast-navigation-js` |
+| DB | PostgreSQL (accounts, progress), Redis (presence, leaderboards, rate limits) |
+| Auth | Email + Google + guest, JWT |
+| Tooling | pnpm workspaces, Vitest, ESLint, Prettier, GitHub Actions |
+| Art | Blender → glTF 2.0 (Draco geometry, KTX2 textures) |
+| Hosting | Static client on CDN (Cloudflare Pages); server on Fly.io or Railway; managed Postgres and Redis |
+
+```
+dog-culture/
+  DESIGN.md
+  package.json            # pnpm workspace root
+  pnpm-workspace.yaml
+  data/
+    breeds.json           # breeds, tiers, stats, abilities, territory placement
+    missions.json         # generated from section 7 (work package BE-7)
+    world.json            # world manifest, see section 4.3 (work package MAP-1)
+    npc_spawns/<territoryId>.json
+  packages/shared/        # types, constants, schemas, data loaders, math. NO runtime deps on client or server.
+  apps/server/            # Colyseus rooms, Fastify API, NPC AI, mission engine
+  apps/client/            # Vite app, renderer, UI, input, networking
+  assets/
+    src/                  # .blend sources
+    export/               # .glb and .ktx2 outputs, referenced by world.json
+  tools/                  # validators, glTF extras exporter, bot clients for load tests
+```
+
+---
+
+## 3. Contracts (the seams between tracks)
+
+These are defined once in `packages/shared` and imported by everyone.
+
+1. **`data/breeds.json`**: breed and tier data (exists).
+2. **World manifest `data/world.json`** and glTF node-naming rules: section 4.
+3. **Protocol types** (messages and state schema): section 8.3. These are TypeScript types plus Colyseus `Schema` classes in `packages/shared/src/protocol.ts`.
+4. **Animation names** for the dog rig: section 5.2.
+5. **Mission schema** in `packages/shared/src/mission.ts`: section 7.
+
+Changing a contract needs a note in the PR description and a version bump of `PROTOCOL_VERSION` (for protocol) or `DATA_VERSION` (for data).
+
+---
+
+## 4. World and map
+
+### 4.1 Layout
+
+Coordinates: meters, **x = east, z = south, y = up**, origin = center of the Hub.
+
+The world is a 3 × 3 grid of 800 m cells (2.4 km square). Six cells are playable regions. The three remaining corner cells are **impassable terrain** (cliffs, sea, dense forest) that hide the world's edge.
+
+```
+        x:  -800        0        +800
+z: -800 [ cliffs ] [ R5 Wild ] [ cliffs ]
+z:    0 [ R4 Down ] [  HUB   ] [ R2 Park ]
+z: +800 [ cliffs ] [ R1 Sub  ] [ R3 River]
+```
+
+| Region id | Cell center (x, z) | Territories (breed) |
+|---|---|---|
+| `hub` | (0, 0) | Mutt (Doghouse Alley, safe zone, shop, mission board) |
+| `r1_suburbs` | (0, 800) | Pug, Corgi, Dachshund, Beagle |
+| `r2_park_plaza` | (800, 0) | Shiba Inu, Poodle, Cocker Spaniel, Bulldog |
+| `r3_riverside` | (800, 800) | Border Collie, Labrador, Golden Retriever, Husky |
+| `r4_downtown` | (-800, 0) | Boxer, Doberman, German Shepherd, Rottweiler |
+| `r5_wild_estates` | (0, -800) | Akita, Great Dane, Alpha Wolfdog |
+
+Exact territory centers and sizes are in `data/breeds.json` under each breed's `territory`. Territories are about 300 × 300 m. The remaining space in each region cell is **connecting streets and alleys**, which are shared and unthemed.
+
+Region connections: each region touches the hub by a **gateway corridor** (a gate or tunnel about 20 m wide). R3 also connects to R1 and R2, and R4 and R5 connect to the hub only. Hub and region fast travel uses **manhole fast-travel nodes** (`TP_` nodes) that link territories within the player's discovered set.
+
+### 4.2 Design rules for the map
+
+- **Not open.** Every territory is bounded by buildings, fences, water or terrain with a small number of gaps. Sightlines are broken up. There must be no point where a player can see across more than about 150 m.
+- **Vertical layering.** Each territory has at least 2 elevation layers (ground plus rooftops, ledges, tunnels or water).
+- **Breed-route shortcuts.** Include a few small-gap routes (Corgi/Dachshund size), water routes (Labrador), high ledges (Great Dane) and snow (Husky). These are optional shortcuts, never required for a mission.
+- **Mission density.** At least 6 mission start points per territory and the 20 minimum interactables listed in 4.4.
+- **Scale.** Authored in real meters. A dog's shoulder height is 0.3–0.85 m, so doors, curbs and fences are scaled so a medium dog can jump a 0.8 m fence and a small dog needs a gap or ramp.
+
+### 4.3 World manifest (`data/world.json`)
+
+```json
+{
+  "version": 1,
+  "worldSizeM": [2400, 2400],
+  "regions": [
+    {
+      "id": "r1_suburbs",
+      "centerXZ": [0, 800],
+      "sizeM": [800, 800],
+      "territories": ["r1_pug", "r1_corgi", "r1_dachshund", "r1_beagle"],
+      "streetsScene": "assets/export/regions/r1_streets.glb",
+      "gateways": [{ "to": "hub", "positionXZ": [0, 400], "widthM": 20 }]
+    }
+  ],
+  "territories": [
+    {
+      "id": "r1_pug",
+      "breedId": "pug",
+      "regionId": "r1_suburbs",
+      "boundsXZ": { "min": [-350, 450], "max": [-50, 750] },
+      "scene": "assets/export/territories/r1_pug.glb",
+      "navmesh": "assets/export/territories/r1_pug.navmesh.bin",
+      "ambient": "audio/r1_pug.ogg",
+      "npcSpawns": "data/npc_spawns/r1_pug.json"
+    }
+  ]
+}
+```
+
+A validator in `tools/validate-world.ts` must check: every breed's territory id exists, bounds do not overlap, every referenced file exists, and every territory is reachable from the hub on the navmesh.
+
+### 4.4 glTF node-naming convention (read by the server and client at load time)
+
+Level artists place **empty nodes** with these prefixes. The exporter script reads node name plus `extras` and writes the gameplay data. Nothing gameplay-related is hard-coded in code.
+
+| Prefix | Meaning | Required `extras` |
+|---|---|---|
+| `COL_` | Static collision mesh (invisible) | none |
+| `NAV_` | Navmesh source geometry | none |
+| `SP_` | Player spawn point (hub only, plus respawn points) | `safe: bool` |
+| `SAFE_` | Safe-zone volume (no combat) | `shape: box/sphere`, size |
+| `POLE_` | Peeable pole or hydrant | `id` |
+| `DIG_` | Diggable spot | `id`, `item?` |
+| `BIN_` | Searchable trash bin | `id` |
+| `MS_` | Mission start | `missionId` |
+| `MO_` | Mission objective position | `missionId`, `objectiveId` |
+| `NPC_` | Human NPC spawn or patrol waypoint | `npcId`, `route?` |
+| `DOG_` | NPC dog spawn zone | `radius`, `weights?` |
+| `TP_` | Manhole fast-travel node | `id` |
+| `GW_` | Region gateway | `to` |
+| `SHORT_S` / `SHORT_W` / `SHORT_H` / `SHORT_C` | Small-gap, water, high-ledge, climbable shortcut | none |
+
+### 4.5 Asset budgets (per territory)
+
+- Visible triangles: ≤ 150k. Draw calls: ≤ 150 (use instancing and merged static meshes).
+- Textures: atlases ≤ 2048², KTX2/BasisU compressed.
+- Exported `.glb`: ≤ 15 MB compressed, with all textures. Navmesh binary ≤ 2 MB.
+- Lighting: baked lightmaps for static geometry, one dynamic sun with shadow cascades, day/night by swapping sky and light colors.
+- Style: **stylized low-poly / toon**. Palette per territory (name the palette in `world.json`).
+- Streaming: client loads the player's current territory and its neighbors, and unloads others beyond 400 m.
+
+### 4.6 Territory themes (art brief)
+
+Use the `theme` field in `data/breeds.json` as the brief. Each territory needs: a unique silhouette landmark visible above rooftops, an ambient sound bed, 2–3 unique prop sets, a palette, and at least one breed-route shortcut matching the breed.
+
+---
+
+## 5. Characters
+
+### 5.1 Rig and model
+
+- **One shared quadruped skeleton** (about 48 bones, same bone names for all breeds) so every animation works on every breed.
+- **One base dog mesh** with per-breed **morph targets** (snout length, ear shape, body width, leg length, tail) and per-breed textures. Breeds that don't fit the base (Pug, Dachshund, Great Dane) may get their own meshes on the same skeleton.
+- Triangle budget: LOD0 ≤ 8k, LOD1 ≤ 3k (beyond 25 m), LOD2 ≤ 1k (beyond 60 m).
+- Scale by size class from `data/breeds.json` → `sizeClasses.modelScale`.
+- Shading: toon with a rim light and an outline pass for interactables and enemies.
+- Cosmetic slots (no stat effect): collar, harness, bandana, hat, coat color, coat pattern.
+
+### 5.2 Animation set (exact clip names)
+
+`idle`, `idle_sit`, `idle_look`, `walk`, `trot`, `run`, `sprint`, `jump_start`, `jump_loop`, `land`, `crouch_idle`, `crouch_walk`, `swim`, `bite`, `lunge`, `bark`, `growl_guard`, `dodge`, `hit_react`, `downed`, `get_up`, `sniff`, `sniff_walk`, `dig`, `pee`, `wag`, `play_bow`, `beg`, `roll`, `carry_walk`, `howl`, `shake_off`, `ability_cast` (generic, tinted per ability).
+
+Each clip must loop correctly or be flagged one-shot in `assets/export/dog_anims.json`.
+
+### 5.3 Stats → gameplay formulas
+
+Stats are 1–10 per breed in `data/breeds.json`. All formulas live in `packages/shared/src/stats.ts` so server and client agree.
+
+| Derived value | Formula |
+|---|---|
+| Run speed (m/s) | `5 + 0.5 * spd` |
+| Sprint speed (m/s) | `run * 1.35` |
+| Stamina pool | `60 + 12 * sta` (sprint drains 15/s, regen 10/s after 1 s idle) |
+| Max HP | `50 + 25 * hp` |
+| Bite damage | `6 + 3 * bite` |
+| Nose radius (m) | `10 + 8 * nose` |
+| Detection multiplier | `1.4 - 0.08 * stl` (applied to NPC and enemy sight radius) |
+
+### 5.4 Combat rules
+
+| Action | Rules |
+|---|---|
+| **Bite** | Range 1.2 m × model scale, 0.2 s wind-up, 0.8 s cooldown, hit validated by server |
+| **Lunge** | 4 m gap-closer, 4 s cooldown, damage 0.8 × bite |
+| **Bark** | 6 m cone, 0.5 s flinch, 10 s cooldown, no damage |
+| **Dodge** | 0.3 s invulnerability, 25 stamina, 2 s cooldown |
+| **Guard** | Hold: −40% damage, speed ×0.5 |
+| **Ability** | Per breed in `data/breeds.json`, own cooldown |
+| **Defeat** | HP 0 → `downed` state for 5 s. Respawn at the nearest safe spawn with 3 s invulnerability. Loser drops carried items and loses 2% of the XP of the current tier (never a tier). |
+| **Submission** | An NPC or player below 15% HP that stops attacking and flees beyond 20 m counts as defeated. |
+
+Combat is allowed everywhere except `SAFE_` volumes. A new player (tier 1–2) gets a **60 s spawn shield** that ends on their first attack.
+
+---
+
+## 6. Progression
+
+### 6.1 Two paths to each next breed
+
+Each tier has two progress bars. The first to fill promotes the player.
+
+| Path | Requirement |
+|---|---|
+| **XP** | `xp >= breed.xpRequired` for the next tier (from `data/breeds.json`) |
+| **Dominance** | `dominanceWins >= breed.dominanceWinsRequired` for the next tier: **2 wins into tiers 2–9, 3 wins into tiers 10–20** |
+
+On a Dominance promotion, set `xp = max(xp, nextBreed.xpRequired)`. On promotion, reset `dominanceWins` to 0.
+
+### 6.2 What counts as a Dominance win
+
+A win counts when all of these hold:
+
+- The opponent is in the player's **size class or larger** (`small < medium < large < giant`).
+- The player defeated the opponent (HP 0, or submission per 5.4). The player must have dealt the most damage to them in that fight.
+- The same opponent (player id or NPC individual id) has not counted for this player in the last 24 hours.
+- The opponent is not in the player's party, and is not on the same account or device fingerprint.
+- Not repeated win-trading: a pair of accounts that defeat each other more than 3 times in 24 h stop counting for each other.
+
+Wins from a **Champion NPC** count double. A formal **Rank Duel** (bark challenge, accepted by the other player, 1v1 in a duel ring) also counts.
+
+### 6.3 XP sources
+
+- **Missions**: see section 7.
+- **Combat**: 5% of the defeated dog's tier XP (min 5), capped so that combat XP is at most 30% of total XP earned per day.
+- **Social and play**: sniff-greet and play with friendly NPC dogs give 2–5 XP, with a cap of 50 XP per hour.
+- No XP changes with location or breed (except explicit ability effects like Puppy Eyes and Trick Master).
+
+### 6.4 Persistence
+
+Save on every XP change (debounced 2 s), on promotion, and on disconnect. Mission progress resets if the player leaves the room mid-mission. Dominance wins persist across sessions.
+
+---
+
+## 7. Missions
+
+Missions are data in `data/missions.json`, loaded by the server mission engine. Anyone can take any mission. `suggestedTerritory` is a placement hint for map artists, not a restriction.
+
+### 7.1 Schema
+
+```ts
+interface MissionDef {
+  id: string;
+  name: string;
+  description: string;
+  difficulty: 'easy' | 'medium' | 'hard';
+  mode: 'solo' | 'coop' | 'competitive';
+  maxPlayers: number;               // 1 for solo
+  xp: number;
+  bones: number;                    // soft currency
+  timeLimitSec?: number;
+  suggestedTerritory?: string;
+  objectives: Objective[];         // completed in order unless parallel: true
+  failOn?: FailCondition[];
+}
+type Objective =
+  | { id: string; type: 'pee_on'; count: number; targetPrefix: 'POLE_' }
+  | { id: string; type: 'sniff_follow'; trailId: string }
+  | { id: string; type: 'dig'; spotId: string }
+  | { id: string; type: 'interact_npc'; npcId: string; count?: number }
+  | { id: string; type: 'bark_at'; npcId: string; count: number }
+  | { id: string; type: 'fetch_item'; itemId: string; deliverTo: string }
+  | { id: string; type: 'deliver'; itemId: string; to: string }
+  | { id: string; type: 'tail_target'; npcId: string; maxDistM: number; minDistM: number }
+  | { id: string; type: 'escort'; npcId: string; to: string }
+  | { id: string; type: 'race'; checkpoints: string[] }
+  | { id: string; type: 'defeat_npc'; npcId: string }
+  | { id: string; type: 'hold_zone'; zoneIds: string[]; holdSec: number }
+  | { id: string; type: 'collect'; itemPrefix: string; count: number }
+  | { id: string; type: 'trick_sequence'; tricks: string[] }
+  | { id: string; type: 'stay_undetected'; durationSec: number };
+```
+
+Rules: **solo and co-op missions are instanced** per player or party (private NPCs and items); **competitive missions are shared** within the room.
+
+### 7.2 Launch mission list (30)
+
+| # | id | Name | Diff | Mode | XP | Objective summary | Suggested territory |
+|---|---|---|---|---|---|---|---|
+| 1 | `mark_territory` | Mark Your Territory | easy | solo | 20 | Pee on 5 poles | any |
+| 2 | `buried_bone` | Sniff Out the Bone | easy | solo | 30 | Follow scent trail, dig up bone | `r1_beagle` |
+| 3 | `greet_neighbors` | Greet the Neighbors | easy | solo | 25 | Wag at 3 NPCs | `r1_pug` |
+| 4 | `beg_treats` | Beg for Treats | easy | solo | 20 | Sit by a food vendor until fed | `r1_pug` |
+| 5 | `fetch_stick` | Fetch the Stick | easy | solo | 30 | Fetch thrown stick, return to owner | `r3_golden` |
+| 6 | `roll_in_grass` | Roll in the Grass | easy | solo | 10 | Roll in the muddy patch | `r2_cocker` |
+| 7 | `chase_pigeons` | Chase the Pigeons | easy | solo | 25 | Scatter 10 pigeons | `r2_shiba` |
+| 8 | `fountain_tour` | Drink from the Fountain | easy | solo | 20 | Reach 3 fountains | `r2_poodle` |
+| 9 | `tourist_photo` | Pose for a Photo | easy | solo | 15 | Sit still 5 s near a tourist | `r2_poodle` |
+| 10 | `steal_sock` | Steal a Sock | easy | solo | 40 | Grab a sock unseen | `r1_corgi` |
+| 11 | `talk_to_people` | Talk to the People | medium | solo | 60 | Bark at 5 NPCs, finish their requests | `r1_pug` |
+| 12 | `deliver_message` | Deliver the Message | medium | solo | 80 | Carry a note to another district in 3 min | any |
+| 13 | `follow_thief` | Follow the Thief | medium | solo | 100 | Tail a suspicious NPC unnoticed | `r4_doberman` |
+| 14 | `sausage_raid` | Sausage Raid | medium | solo | 90 | Steal sausages while owner is distracted | `r2_bulldog` |
+| 15 | `rescue_kitten` | Rescue the Kitten | medium | solo | 110 | Find a route to a roof, free kitten | `r1_corgi` |
+| 16 | `lost_tourist` | Lost Tourist | medium | solo | 70 | Guide a tourist to a landmark | `r2_shiba` |
+| 17 | `mailman_showdown` | Mailman Showdown | medium | solo | 60 | Bark at the mailman 3 times unseen | `r1_corgi` |
+| 18 | `dig_treasure` | Dig for Treasure | medium | solo | 100 | Find 3 diggable spots from clues | `r1_dachshund` |
+| 19 | `park_race` | Park Race | medium | competitive | 100 | Race through checkpoints | `r2_cocker` |
+| 20 | `trash_raid` | Trash Can Raid | medium | solo | 80 | Search 5 bins quietly | `r4_rottweiler` |
+| 21 | `doggy_therapy` | Doggy Therapy | medium | solo | 70 | Comfort 3 sad NPCs | `r3_golden` |
+| 22 | `jailbreak` | Jailbreak | hard | coop (2–4) | 250 | Find key, free 4 dogs from the pound | `r4_german_shepherd` |
+| 23 | `sewer_run` | Sewer Run | hard | solo | 200 | Collect 5 lost items underground | `r1_dachshund` |
+| 24 | `guard_house` | Guard the House | hard | coop (1–4) | 220 | Stop NPC burglars for 2 min | `r5_great_dane` |
+| 25 | `pack_leader_trial` | Pack Leader Trial | hard | solo | 300 | Defeat a Champion NPC (counts as 2 wins) | any |
+| 26 | `butcher_heist` | Heist at the Butcher | hard | coop (4) | 400 | Roles: distract, dig, carry, lookout | `r2_bulldog` |
+| 27 | `dog_show` | Dog Show Champion | hard | solo | 180 | Perform trick sequence in order | `r2_poodle` |
+| 28 | `storm_docks` | Storm the Docks | hard | solo | 250 | Retrieve a package from a patrolled area | `r4_rottweiler` |
+| 29 | `search_rescue` | Search and Rescue | hard | solo | 300 | Find a missing person by scent | `r3_labrador` |
+| 30 | `turf_war` | Turf War | hard | competitive | 350 | Hold 3 poles for 3 min (no lasting territory effect) | `r5_akita` |
+
+Also: **daily** missions (3 per day, small XP plus bones) and **weekly** events. Use the same schema with `repeat: 'daily' | 'weekly'`.
+
+---
+
+## 8. Backend
+
+### 8.1 Architecture
+
+```
+Browser client ──HTTPS──> Fastify (REST: auth, profile, leaderboards)
+      │
+      └──WebSocket──> Colyseus (RegionRoom per region instance)
+                         │
+                         ├── Postgres (accounts, progress, dominance log)
+                         └── Redis (presence, rate limits, leaderboards)
+```
+
+- One Node process runs both Fastify and Colyseus in development. They can be split in production.
+- **Room model:** one `RegionRoom` per region instance (`hub`, `r1_suburbs` and so on), `maxClients = 60`. If full, spawn another instance. Players pick or are matched to the least-full instance, or join a friend by party invite.
+- **Region transitions:** at a gateway the client asks the server to transfer. The server saves state, issues a short-lived transfer token, and the client joins the target room with it.
+- **Interest management:** each client receives only entities within **150 m** (players, NPC dogs, items) via Colyseus state filters.
+
+### 8.2 Simulation
+
+- Fixed tick **20 Hz** for movement, combat and NPC AI. State snapshots to clients at 20 Hz (delta-encoded).
+- **Movement:** client sends inputs with a sequence number. Server simulates with the same shared movement code (`packages/shared/src/movement.ts`), validates speed and collision (Rapier kinematic character controller), and returns the authoritative position. Client does prediction and reconciliation, and interpolates remote entities (100 ms buffer).
+- **Combat:** hits are validated on the server using a **lag-compensation window of up to 200 ms** (rewind positions). The client plays hit effects optimistically but waits for the server for damage and defeat.
+- **Rate limits:** inputs capped at 30/s, actions capped by cooldown on the server.
+
+### 8.3 Protocol
+
+Put all of this in `packages/shared/src/protocol.ts`.
+
+**State schema** (Colyseus `Schema`):
+
+```ts
+class DogState extends Schema {
+  id: string;           // player session id or npc id
+  kind: 'player' | 'npc';
+  name: string;
+  breedId: string;
+  x: number; y: number; z: number;
+  yaw: number;
+  vx: number; vz: number;
+  anim: string;         // clip name from section 5.2
+  hp: number; maxHp: number;
+  stamina: number;
+  status: 'alive' | 'downed' | 'invulnerable' | 'stealth';
+  temperament?: string; // npc only
+  aiState?: string;     // npc only
+  partyId?: string;
+}
+class ItemState extends Schema { id; itemId; x; y; z; }
+class RegionState extends Schema {
+  dogs: MapSchema<DogState>;
+  items: MapSchema<ItemState>;
+  serverTime: number;
+}
+```
+
+**Client → server messages**
+
+| Message | Payload |
+|---|---|
+| `input` | `{ seq, dt, moveX, moveZ, yaw, sprint, jump, crouch }` |
+| `action` | `{ type: 'bite'\|'lunge'\|'bark'\|'dodge'\|'guard'\|'sniff'\|'pee'\|'dig'\|'interact'\|'ability'\|'emote', targetId?, pos?, emoteId? }` |
+| `duel_challenge` | `{ targetId }` |
+| `duel_response` | `{ challengerId, accept }` |
+| `mission_accept` / `mission_abandon` | `{ missionId }` |
+| `party_invite` / `party_respond` / `party_leave` | party payloads |
+| `transfer_request` | `{ gatewayId }` |
+
+**Server → client events**
+
+`hit {attackerId, targetId, damage}`, `downed {id}`, `respawn {id, pos}`, `xp {amount, reason}`, `dominance_win {opponentId, count, required}`, `level_up {breedId, via: 'xp'|'dominance'}`, `mission_update {missionId, objectiveId, progress}`, `mission_complete {missionId, xp, bones}`, `duel_request {challengerId}`, `notice {text}`.
+
+### 8.4 Database (Postgres)
+
+```sql
+CREATE TABLE accounts (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  email TEXT UNIQUE,
+  provider TEXT NOT NULL,                -- 'guest' | 'email' | 'google'
+  display_name TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  banned BOOLEAN NOT NULL DEFAULT false
+);
+
+CREATE TABLE players (
+  account_id UUID PRIMARY KEY REFERENCES accounts(id),
+  breed_id TEXT NOT NULL DEFAULT 'mutt',
+  xp INTEGER NOT NULL DEFAULT 0,
+  dominance_wins INTEGER NOT NULL DEFAULT 0,
+  bones INTEGER NOT NULL DEFAULT 0,
+  last_region TEXT NOT NULL DEFAULT 'hub',
+  last_x REAL, last_y REAL, last_z REAL,
+  cosmetics JSONB NOT NULL DEFAULT '{}',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE dominance_log (
+  id BIGSERIAL PRIMARY KEY,
+  account_id UUID NOT NULL REFERENCES accounts(id),
+  opponent_kind TEXT NOT NULL,           -- 'player' | 'npc'
+  opponent_id TEXT NOT NULL,             -- account uuid or npc individual id
+  opponent_breed TEXT NOT NULL,
+  weight SMALLINT NOT NULL DEFAULT 1,    -- 2 for Champion NPCs
+  counted BOOLEAN NOT NULL,              -- false if rejected by anti-abuse rules
+  reason TEXT,
+  at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX ON dominance_log (account_id, opponent_id, at DESC);
+
+CREATE TABLE mission_progress (
+  account_id UUID NOT NULL REFERENCES accounts(id),
+  mission_id TEXT NOT NULL,
+  completed_count INTEGER NOT NULL DEFAULT 0,
+  last_completed_at TIMESTAMPTZ,
+  PRIMARY KEY (account_id, mission_id)
+);
+
+CREATE TABLE inventory (
+  account_id UUID NOT NULL REFERENCES accounts(id),
+  item_id TEXT NOT NULL,
+  quantity INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (account_id, item_id)
+);
+```
+
+Redis: `presence:{accountId}` (room id, TTL 30 s), `lb:xp:daily|weekly|alltime` (sorted sets), rate-limit counters.
+
+### 8.5 REST API (Fastify)
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/auth/guest` | Create guest account, return JWT |
+| POST | `/auth/register`, `/auth/login` | Email auth |
+| GET | `/auth/google/callback` | Google OAuth |
+| GET | `/me` | Profile (breed, xp, dominance, bones, cosmetics) |
+| PATCH | `/me/cosmetics` | Update cosmetics |
+| GET | `/leaderboard/:board` | `xp-daily`, `xp-weekly`, `xp-alltime`, `wins-weekly` |
+| GET | `/missions` | Static mission catalog |
+| GET | `/health` | Liveness |
+
+JWT in the `Authorization` header and passed to Colyseus at join. Validate every join.
+
+### 8.6 Services (inside the server)
+
+- **ProgressionService**: `addXp(player, amount, reason)`, `addDominanceWin(player, opponent)`, `checkPromotion(player)`. Applies section 6 rules and emits `level_up`. Unit-test heavily.
+- **DominanceService**: enforces 6.2 rules, writes `dominance_log` (including rejected rows with a reason).
+- **CombatSystem**: hit detection, damage, abilities, defeat and respawn, duel rings, spawn shield.
+- **MissionEngine**: loads `missions.json`, tracks per-player or per-party instances, evaluates objectives from game events, grants rewards.
+- **NpcDogSystem**: spawns, AI, respawn (see 8.7).
+- **PartyService**: up to 4 players, party chat presets, shared mission instances.
+- **Persistence**: debounced saves, transactional promotion.
+
+### 8.7 NPC dogs
+
+All 20 breeds roam every region (free movement), with the territory's home breed weighted about 40–50%.
+
+| Type | Behavior |
+|---|---|
+| **Stray** | Wander, sniff, scavenge. Random temperament. |
+| **Walker** | Leashed to a human NPC on a patrol route. Attacking it makes the owner shout and raises dog-catcher attention (mild). |
+| **Pack** | 2–4 dogs patrolling a turf, defend each other. |
+| **Guard** | Stationed at junkyards, warehouses and estates. |
+| **Champion** | One named elite per territory, +25% stats, counts as 2 Dominance wins. Respawns after 30 min. |
+
+Temperament: `friendly` (greet, play, hints), `neutral` (ignores unless provoked), `territorial` (growls, then attacks if you stay within 8 m for 3 s), `aggressive` (attacks on sight).
+
+- AI: behavior tree per type, states `wander → investigate → greet/play | warn → chase → fight → flee → return`. Uses the shared combat code and the navmesh.
+- Stats: breed stats ±10% per individual (seeded by individual id).
+- Density: 20–40 NPC dogs per territory (config per `npc_spawns/<territoryId>.json`). Simulate only territories that have players within 400 m, freeze or despawn the rest.
+- Respawn: 2–5 min after defeat as a **different individual** (new id), so the 24 h repeat rule in 6.2 behaves correctly.
+
+Example spawn table:
+
+```json
+{
+  "territory": "r3_labrador",
+  "max": 30,
+  "homeBreedWeight": 0.45,
+  "temperament": { "friendly": 0.35, "neutral": 0.3, "territorial": 0.25, "aggressive": 0.1 },
+  "types": { "stray": 0.5, "walker": 0.25, "pack": 0.15, "guard": 0.1 },
+  "champion": { "breed": "labrador", "name": "Captain Splash", "winsGranted": 2, "respawnMin": 30 }
+}
+```
+
+### 8.8 Security and safety
+
+- Server authoritative (see section 0). Reject impossible movement, cooldown violations, out-of-range hits.
+- Rate-limit REST and WebSocket messages. Validate every payload with a schema (zod).
+- Chat is **preset phrases and emotes only** at launch. No free-text or voice chat.
+- Guest accounts are rate-limited and cannot appear on leaderboards.
+- If minors are expected, plan COPPA/GDPR-K compliance before public launch.
+- Log anti-abuse rejections (6.2) for review.
+
+---
+
+## 9. Client
+
+- **Camera:** third-person chase camera, 2.5–4 m behind and 1–1.5 m above, spring-arm with wall collision, mouse orbit (pitch −20° to 60°), FOV 65° (→ 75° when sprinting).
+- **Sniff mode (hold key):** lowers camera to nose level, shows scent trails and highlighted objects within the nose radius.
+- **Controls:** WASD move, Shift sprint, Space jump, C crouch, LMB bite, RMB guard, Q lunge, E interact, F bark, V sniff, Ctrl dodge, 1–4 ability and emotes, M map, Tab party/scoreboard. Gamepad supported.
+- **HUD:** HP and stamina bars, breed and tier, XP bar and Dominance meter (`wins / required`), ability cooldown, mini-map, mission tracker, kill/defeat feed.
+- **Rendering:** Three.js through R3F, toon materials, baked lightmaps, instanced props, LODs, outline pass for interactables. Target 60 FPS on a mid-range laptop.
+- **Networking:** Colyseus JS client, prediction and reconciliation (8.2), remote interpolation.
+- **Loading:** show a district loading screen; stream territory chunks while the player stays in the hub.
+
+---
+
+## 10. Quality bars
+
+| Area | Target |
+|---|---|
+| Frame rate | 60 FPS desktop (mid-range laptop), 30 FPS stretch mobile |
+| Initial load | ≤ 10 MB before the hub is playable; territories stream at ≤ 15 MB each |
+| Server | 60 players plus 60 NPC dogs per region room at 20 Hz on 1 vCPU, p95 tick < 25 ms |
+| Bandwidth | ≤ 10 KB/s per client average |
+| Tests | Unit tests for shared stats, movement, progression and anti-abuse. Integration tests with headless bot clients (`tools/bots`). |
+
+---
+
+## 11. Work packages
+
+Tracks: **MAP** (world), **CHR** (characters), **BE** (backend), **CL** (client). Dependencies are listed. Packages in different tracks can run in parallel once **SETUP** is done.
+
+### SETUP
+
+| ID | Task | Acceptance |
+|---|---|---|
+| SETUP-1 | Create pnpm workspace with `packages/shared`, `apps/server`, `apps/client`, `tools`. Add lint, format, Vitest, CI. | `pnpm install && pnpm test && pnpm lint` pass in CI |
+| SETUP-2 | In `packages/shared`: types for `data/breeds.json`, loaders, `stats.ts` (formulas from 5.3), `constants.ts`, `protocol.ts` (8.3), `mission.ts` (7.1). | Types compile. `stats.ts` has tests that match the formulas for all 20 breeds |
+
+### MAP track
+
+| ID | Task | Depends | Acceptance |
+|---|---|---|---|
+| MAP-1 | Produce `data/world.json` and `tools/validate-world.ts` (4.3). | SETUP-2 | Validator passes. Every breed territory is present and reachable |
+| MAP-2 | **Greybox the whole world** in Blender: terrain, regions, 20 territory blockouts at 300 × 300 m, gateways, cliffs on the corners. Use node naming (4.4). Export glTF per territory plus region streets. | MAP-1 | World walkable hub → every territory in a headless test. Budgets met (4.5) |
+| MAP-3 | Exporter: read `extras` from glTF and write `data/gameplay/<territoryId>.json` (poles, dig spots, mission starts, spawns, NPC zones, teleports, safe zones). | MAP-2 | Re-running the exporter is idempotent. JSON passes schema validation |
+| MAP-4 | Generate navmeshes per territory with `recast-navigation-js`, ship as `.navmesh.bin`. | MAP-2 | NPC pathfinds between any two `DOG_` zones in a territory |
+| MAP-5 | **Hub (Doghouse Alley) art pass**: safe zone, mission board, shop, 6+ mission starts, 10+ poles. Stylized low-poly, baked light. | MAP-3 | Vertical slice playable at 60 FPS |
+| MAP-6 | Art pass for territories in priority order: `r1_*` (4), `r2_*` (4), `r3_*` (4), `r4_*` (4), `r5_*` (3). Each includes the landmark, palette, ambient audio and a breed-route shortcut. | MAP-5 | Each territory meets 4.2 and 4.5 |
+
+### CHR track
+
+| ID | Task | Depends | Acceptance |
+|---|---|---|---|
+| CHR-1 | Base dog mesh and **shared skeleton** with LODs. | SETUP-2 | Skeleton bone names documented. LOD budgets met (5.1) |
+| CHR-2 | Full animation set (5.2) retargeted on the skeleton. `assets/export/dog_anims.json` lists loop/one-shot. | CHR-1 | All clips play on the base mesh without foot sliding at run speed |
+| CHR-3 | **Mutt** model, toon material and outline pass. | CHR-1 | Mutt visible in the hub with idle/walk/run |
+| CHR-4 | Remaining 19 breeds via morph targets and textures (own mesh for Pug, Dachshund, Great Dane if needed). Scale from size classes. | CHR-2 | Breed lineup scene shows all 20, correct relative sizes |
+| CHR-5 | Cosmetic slot system (collar, harness, bandana, hat, color, pattern). | CHR-3 | Equip/unequip at runtime without a reload |
+| CHR-6 | Ability VFX set (one per ability in `data/breeds.json`). Instanced particles. | CHR-3 | Each ability has a cast, hit and end effect under 0.3 ms GPU |
+
+### BE track
+
+| ID | Task | Depends | Acceptance |
+|---|---|---|---|
+| BE-1 | Fastify + Colyseus skeleton, config, logging, health, Docker compose with Postgres and Redis. | SETUP-1 | `docker compose up` gives a healthy server |
+| BE-2 | Postgres migrations (8.4) and data access layer. | BE-1 | Migrations apply cleanly and roll back |
+| BE-3 | Auth: guest, email, Google, JWT and join validation. | BE-2 | A guest can authenticate and join a room. Invalid tokens are rejected |
+| BE-4 | `RegionRoom`: join/leave, spawn in the hub, state sync, interest management, shared movement code, input validation. | BE-3, SETUP-2 | 2 bot clients see each other move. A speed-hack bot is corrected by the server |
+| BE-5 | CombatSystem: bite, lunge, bark, dodge, guard, abilities (20), defeat/respawn, spawn shield, safe zones, lag compensation. | BE-4, MAP-3 | Unit tests for damage formulas. 2-bot duel ends with a winner and correct state |
+| BE-6 | ProgressionService + DominanceService (section 6), including all anti-abuse rules and the dominance log. | BE-2, SETUP-2 | Tests: XP promotion, dominance promotion (2 and 3 wins), size-class rule, 24 h repeat rule, party and alt exclusion, Champion double weight |
+| BE-7 | MissionEngine and generate `data/missions.json` from the 7.2 table. Implement all objective types in 7.1. | BE-4, MAP-3 | Tests complete 5 sample missions end to end with bots |
+| BE-8 | NpcDogSystem: spawn tables, behavior trees, temperaments, Champions, respawn, simulation LOD. | BE-5, MAP-4 | 30 NPC dogs per territory run at 20 Hz. Bots can defeat NPCs and get Dominance wins |
+| BE-9 | Duels (challenge/accept/ring), parties, region transfer tokens. | BE-5 | Duel win counts as Dominance. A bot moves hub → R1 without losing state |
+| BE-10 | Leaderboards (Redis), daily/weekly missions, persistence hardening, rate limits. | BE-6 | Leaderboards update live. Load test: 60 bots plus 60 NPC dogs, p95 tick < 25 ms |
+
+### CL track
+
+| ID | Task | Depends | Acceptance |
+|---|---|---|---|
+| CL-1 | Vite + R3F app shell, asset loader (Draco, KTX2), game loop, input layer (keyboard, mouse, gamepad). | SETUP-1 | Empty scene at 60 FPS |
+| CL-2 | Third-person camera and local dog controller using the shared movement code, with Rapier collision against `COL_` meshes. | CL-1, MAP-2, CHR-3 | Walk and jump around the greybox hub with no clipping |
+| CL-3 | Networking: auth, join, prediction/reconciliation, interpolation, protocol handling. | CL-2, BE-4 | 2 browsers see each other smoothly at 100 ms latency |
+| CL-4 | HUD, mini-map, mission tracker, XP bar and Dominance meter, level-up flow. | CL-3, BE-6 | Dominance win and promotion visibly update the HUD |
+| CL-5 | Combat feel: hit reactions, animations, VFX, floating numbers, outline on enemies. | CL-3, BE-5, CHR-6 | A duel is readable and responsive |
+| CL-6 | Sniff mode, pee/dig/interact interactions, NPC dialogue bubbles. | CL-3, BE-7 | Missions 1, 2 and 3 completable from the client |
+| CL-7 | Territory streaming, loading screens, fast travel, region transfer. | CL-3, MAP-5 | Walk from the hub into R1 with no hitch over 50 ms |
+| CL-8 | Menus: login, breed gallery, cosmetics, party UI, settings. | CL-4 | Full session flow from title to play |
+
+### Milestones
+
+| Milestone | Includes | Done when |
+|---|---|---|
+| **M0: Prototype** | SETUP, MAP-1/2 (hub and one greybox territory), CHR-1/3, CL-1/2 | One Mutt walks around a greybox hub |
+| **M1: Multiplayer slice** | BE-1–4, CL-3 | Two browsers see each other |
+| **M2: Core loop** | BE-5–7, CL-4–6, MAP-3/5, 5 missions | A player can fight, complete missions and promote to Pug by XP or Dominance |
+| **M3: Alive world** | BE-8–9, MAP-4, CL-7, CHR-4 | NPC dogs roam, all 20 breeds exist, duels and parties work |
+| **M4: Full world** | MAP-6, BE-10, CL-8, CHR-5/6, all 30 missions | Every territory playable, load test passes |
+
+---
+
+## 12. Assumptions and open questions
+
+Assumptions (change if wrong): desktop browser first; guest play allowed; no real-money purchases at launch; cosmetic-only monetization later; chat is presets only.
+
+Open questions for the owner:
+
+1. Is a mobile browser a launch requirement or later?
+2. Should dying cost XP (currently 2% of the current tier's XP, never below the tier)?
+3. Should Dominance wins decay over time (currently no), or should losing a duel remove a win (currently no)?
+4. Final art style: stylized low-poly (assumed) or something else?
+5. Maximum concurrent players expected at launch (sizes the hosting)?
+
+---
+
+## 13. Build status
+
+| Item | State |
+|---|---|
+| SETUP-1, SETUP-2 | Done. Workspace, shared types, stat formulas, movement, progression, dominance rules (24 unit tests) |
+| BE-1 (partial), BE-4 | Done for the hub: `RegionRoom` with authoritative movement, collision, input budget (speed-hack guard), sequence acks. Smoke test `pnpm smoke` passes (two bots, speed-hack case) |
+| CL-1, CL-2, CL-3 (basic) | Done: Vite + Three.js client, third-person camera, prediction and reconciliation, remote interpolation, HUD |
+| MAP-2 (hub only), CHR-3 (placeholder) | Greybox hub and a box-built dog. Real art pending |
+| Not started | BE-2/3 (DB, auth), BE-5+ (combat, missions, NPC dogs), MAP-3+ (exporter, navmesh), CHR-2/4+ |
+
+Deviations from sections above, to revisit:
+- The client uses plain Three.js (no React Three Fiber) for M0. HUD is plain DOM.
+- The server uses `@colyseus/core` + `@colyseus/ws-transport` (not the `colyseus` umbrella, whose uWebSockets transport fails to install in restricted networks) and a plain Node `http` handler for `/health`. Fastify arrives with the REST work (BE-3).
+- Stamina regenerates immediately when not sprinting (spec: after 1 s idle).
+- Schema classes use `declare` fields plus constructor assignment (required for Colyseus Schema to work under esbuild/tsx).
+
+Run it: `pnpm install`, `pnpm dev:server`, `pnpm dev:client`, open http://localhost:5173 in two tabs. Test: `pnpm test`, `pnpm typecheck`, and `pnpm smoke` (server running).

@@ -1,0 +1,13 @@
+{
+  "name": "dog-culture",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@11.5.3",
+  "scripts": {
+    "dev:server": "pnpm --filter @dog/server dev",
+    "dev:client": "pnpm --filter @dog/client dev",
+    "test": "pnpm -r --if-present test",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "smoke": "pnpm --filter @dog/tools smoke"
+  }
+}

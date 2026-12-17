@@ -1,0 +1,110 @@
+{
+  "$comment": "Source of truth for breeds, progression and territory placement. World axes: x = east, z = south, meters, origin = center of the Hub. Stats are 1-10; see DESIGN.md section 5.3 for the stat -> gameplay formulas. dominanceWinsRequired = wins vs. same-or-larger size class needed to PROMOTE INTO this tier (alternative to xpRequired).",
+  "sizeClasses": {
+    "small":  { "shoulderHeightM": 0.30, "modelScale": 0.60 },
+    "medium": { "shoulderHeightM": 0.50, "modelScale": 1.00 },
+    "large":  { "shoulderHeightM": 0.65, "modelScale": 1.30 },
+    "giant":  { "shoulderHeightM": 0.85, "modelScale": 1.70 }
+  },
+  "breeds": [
+    { "id": "mutt", "name": "Mutt", "tier": 1, "xpRequired": 0, "dominanceWinsRequired": 0, "sizeClass": "small",
+      "stats": { "spd": 5, "sta": 5, "hp": 5, "bite": 5, "nose": 5, "stl": 5 },
+      "ability": { "id": "nose_ping", "name": "Nose Ping", "cooldownSec": 20, "effect": "Highlights interactables within 25 m for 6 s." },
+      "territory": { "id": "hub_doghouse_alley", "regionId": "hub", "centerXZ": [0, 0], "sizeM": [300, 300], "theme": "Starter alley, mission board, shop, safe zone" } },
+
+    { "id": "pug", "name": "Pug", "tier": 2, "xpRequired": 300, "dominanceWinsRequired": 2, "sizeClass": "small",
+      "stats": { "spd": 3, "sta": 3, "hp": 4, "bite": 3, "nose": 3, "stl": 6 },
+      "ability": { "id": "puppy_eyes", "name": "Puppy Eyes", "cooldownSec": 25, "effect": "Next beg/greet NPC interaction gives +50% XP and a treat." },
+      "territory": { "id": "r1_pug", "regionId": "r1_suburbs", "centerXZ": [-200, 600], "sizeM": [300, 300], "theme": "Cozy cul-de-sac with cafes" } },
+
+    { "id": "corgi", "name": "Corgi", "tier": 3, "xpRequired": 700, "dominanceWinsRequired": 2, "sizeClass": "small",
+      "stats": { "spd": 6, "sta": 5, "hp": 4, "bite": 3, "nose": 4, "stl": 6 },
+      "ability": { "id": "zoomies", "name": "Zoomies", "cooldownSec": 12, "effect": "1.6x run speed for 2.5 s." },
+      "territory": { "id": "r1_corgi", "regionId": "r1_suburbs", "centerXZ": [200, 600], "sizeM": [300, 300], "theme": "Garden lanes and hedge mazes" } },
+
+    { "id": "dachshund", "name": "Dachshund", "tier": 4, "xpRequired": 1200, "dominanceWinsRequired": 2, "sizeClass": "small",
+      "stats": { "spd": 4, "sta": 4, "hp": 4, "bite": 5, "nose": 6, "stl": 6 },
+      "ability": { "id": "burrow", "name": "Burrow", "cooldownSec": 14, "effect": "Dig-travel up to 12 m underground; fits small tunnels." },
+      "territory": { "id": "r1_dachshund", "regionId": "r1_suburbs", "centerXZ": [-200, 1000], "sizeM": [300, 300], "theme": "Old tunnels, cellars, train underpass" } },
+
+    { "id": "beagle", "name": "Beagle", "tier": 5, "xpRequired": 1900, "dominanceWinsRequired": 2, "sizeClass": "small",
+      "stats": { "spd": 5, "sta": 6, "hp": 4, "bite": 3, "nose": 10, "stl": 4 },
+      "ability": { "id": "scent_tracking", "name": "Scent Tracking", "cooldownSec": 25, "effect": "Draws a trail to the chosen mission target within 300 m for 20 s." },
+      "territory": { "id": "r1_beagle", "regionId": "r1_suburbs", "centerXZ": [200, 1000], "sizeM": [300, 300], "theme": "Allotments and open market" } },
+
+    { "id": "shiba_inu", "name": "Shiba Inu", "tier": 6, "xpRequired": 2800, "dominanceWinsRequired": 2, "sizeClass": "small",
+      "stats": { "spd": 7, "sta": 5, "hp": 5, "bite": 4, "nose": 5, "stl": 8 },
+      "ability": { "id": "shiba_scream", "name": "Shiba Scream", "cooldownSec": 30, "effect": "8 m AoE, stuns enemies 1.2 s." },
+      "territory": { "id": "r2_shiba", "regionId": "r2_park_plaza", "centerXZ": [600, -200], "sizeM": [300, 300], "theme": "Japanese garden, rooftop shrines" } },
+
+    { "id": "poodle", "name": "Poodle", "tier": 7, "xpRequired": 4000, "dominanceWinsRequired": 2, "sizeClass": "medium",
+      "stats": { "spd": 6, "sta": 6, "hp": 5, "bite": 3, "nose": 6, "stl": 7 },
+      "ability": { "id": "trick_master", "name": "Trick Master", "cooldownSec": 25, "effect": "Dazzle: NPCs within 10 m stop and watch for 4 s. Trick missions give +50% XP." },
+      "territory": { "id": "r2_poodle", "regionId": "r2_park_plaza", "centerXZ": [1000, -200], "sizeM": [300, 300], "theme": "Boutique street, dog-show stage" } },
+
+    { "id": "cocker_spaniel", "name": "Cocker Spaniel", "tier": 8, "xpRequired": 5500, "dominanceWinsRequired": 2, "sizeClass": "medium",
+      "stats": { "spd": 5, "sta": 6, "hp": 5, "bite": 4, "nose": 8, "stl": 5 },
+      "ability": { "id": "flush", "name": "Flush", "cooldownSec": 20, "effect": "Reveals hidden NPCs and items within 40 m for 10 s." },
+      "territory": { "id": "r2_cocker", "regionId": "r2_park_plaza", "centerXZ": [600, 200], "sizeM": [300, 300], "theme": "Woodland park, hidden nooks" } },
+
+    { "id": "bulldog", "name": "Bulldog", "tier": 9, "xpRequired": 7500, "dominanceWinsRequired": 2, "sizeClass": "medium",
+      "stats": { "spd": 3, "sta": 5, "hp": 8, "bite": 7, "nose": 4, "stl": 3 },
+      "ability": { "id": "stubborn", "name": "Stubborn", "cooldownSec": 30, "effect": "4 s immunity to knockback and stun." },
+      "territory": { "id": "r2_bulldog", "regionId": "r2_park_plaza", "centerXZ": [1000, 200], "sizeM": [300, 300], "theme": "Pub quarter, cobbled alleys" } },
+
+    { "id": "border_collie", "name": "Border Collie", "tier": 10, "xpRequired": 10000, "dominanceWinsRequired": 3, "sizeClass": "medium",
+      "stats": { "spd": 9, "sta": 9, "hp": 5, "bite": 4, "nose": 6, "stl": 5 },
+      "ability": { "id": "herd", "name": "Herd", "cooldownSec": 20, "effect": "Pushes NPCs/players in a 10 m cone toward a point (no damage)." },
+      "territory": { "id": "r3_border_collie", "regionId": "r3_riverside", "centerXZ": [600, 600], "sizeM": [300, 300], "theme": "Hillside farm, fences, herd pens" } },
+
+    { "id": "labrador", "name": "Labrador", "tier": 11, "xpRequired": 13000, "dominanceWinsRequired": 3, "sizeClass": "medium",
+      "stats": { "spd": 6, "sta": 8, "hp": 7, "bite": 5, "nose": 7, "stl": 4 },
+      "ability": { "id": "swim_boost", "name": "Swim Boost", "cooldownSec": 15, "effect": "2x swim speed for 6 s. Passive: can carry 2 items." },
+      "territory": { "id": "r3_labrador", "regionId": "r3_riverside", "centerXZ": [1000, 600], "sizeM": [300, 300], "theme": "Lake and pier, water routes" } },
+
+    { "id": "golden_retriever", "name": "Golden Retriever", "tier": 12, "xpRequired": 17000, "dominanceWinsRequired": 3, "sizeClass": "medium",
+      "stats": { "spd": 6, "sta": 7, "hp": 7, "bite": 5, "nose": 7, "stl": 5 },
+      "ability": { "id": "loyal_heart", "name": "Loyal Heart", "cooldownSec": 30, "effect": "Revives a downed teammate in 3 s, or heals allies within 6 m for 25% HP over 4 s." },
+      "territory": { "id": "r3_golden", "regionId": "r3_riverside", "centerXZ": [600, 1000], "sizeM": [300, 300], "theme": "Family hills, playgrounds, picnic grounds" } },
+
+    { "id": "siberian_husky", "name": "Siberian Husky", "tier": 13, "xpRequired": 22000, "dominanceWinsRequired": 3, "sizeClass": "large",
+      "stats": { "spd": 8, "sta": 10, "hp": 6, "bite": 5, "nose": 6, "stl": 4 },
+      "ability": { "id": "howl", "name": "Howl", "cooldownSec": 40, "effect": "Party within 25 m gets +15% speed for 8 s." },
+      "territory": { "id": "r3_husky", "regionId": "r3_riverside", "centerXZ": [1000, 1000], "sizeM": [300, 300], "theme": "Snowy ridge" } },
+
+    { "id": "boxer", "name": "Boxer", "tier": 14, "xpRequired": 28000, "dominanceWinsRequired": 3, "sizeClass": "large",
+      "stats": { "spd": 7, "sta": 7, "hp": 7, "bite": 7, "nose": 5, "stl": 3 },
+      "ability": { "id": "combo_strike", "name": "Combo Strike", "cooldownSec": 12, "effect": "3-hit chain, 1.5x total damage." },
+      "territory": { "id": "r4_boxer", "regionId": "r4_downtown", "centerXZ": [-1000, -200], "sizeM": [300, 300], "theme": "Gym and boxing arena" } },
+
+    { "id": "doberman", "name": "Doberman", "tier": 15, "xpRequired": 35000, "dominanceWinsRequired": 3, "sizeClass": "large",
+      "stats": { "spd": 9, "sta": 8, "hp": 6, "bite": 8, "nose": 6, "stl": 7 },
+      "ability": { "id": "shadow_stalk", "name": "Shadow Stalk", "cooldownSec": 25, "effect": "Near-invisible for 5 s; first attack from stealth does +60% damage." },
+      "territory": { "id": "r4_doberman", "regionId": "r4_downtown", "centerXZ": [-600, -200], "sizeM": [300, 300], "theme": "Rooftops, security-camera streets" } },
+
+    { "id": "german_shepherd", "name": "German Shepherd", "tier": 16, "xpRequired": 43000, "dominanceWinsRequired": 3, "sizeClass": "large",
+      "stats": { "spd": 7, "sta": 8, "hp": 8, "bite": 8, "nose": 8, "stl": 5 },
+      "ability": { "id": "takedown", "name": "Takedown", "cooldownSec": 20, "effect": "Pins a target for 2 s and deals 1.2x bite damage." },
+      "territory": { "id": "r4_german_shepherd", "regionId": "r4_downtown", "centerXZ": [-1000, 200], "sizeM": [300, 300], "theme": "Police precinct, K-9 training yard" } },
+
+    { "id": "rottweiler", "name": "Rottweiler", "tier": 17, "xpRequired": 53000, "dominanceWinsRequired": 3, "sizeClass": "large",
+      "stats": { "spd": 5, "sta": 6, "hp": 10, "bite": 9, "nose": 5, "stl": 3 },
+      "ability": { "id": "heavy_bite", "name": "Heavy Bite", "cooldownSec": 15, "effect": "0.6 s wind-up, 2x bite damage, ignores guard reduction." },
+      "territory": { "id": "r4_rottweiler", "regionId": "r4_downtown", "centerXZ": [-600, 200], "sizeM": [300, 300], "theme": "Industrial docks and warehouses" } },
+
+    { "id": "akita", "name": "Akita", "tier": 18, "xpRequired": 65000, "dominanceWinsRequired": 3, "sizeClass": "large",
+      "stats": { "spd": 6, "sta": 7, "hp": 9, "bite": 8, "nose": 6, "stl": 6 },
+      "ability": { "id": "guardian_stance", "name": "Guardian Stance", "cooldownSec": 25, "effect": "3 s: -50% damage taken, reflects 30% back." },
+      "territory": { "id": "r5_akita", "regionId": "r5_wild_estates", "centerXZ": [-200, -600], "sizeM": [300, 300], "theme": "Walled temple garden" } },
+
+    { "id": "great_dane", "name": "Great Dane", "tier": 19, "xpRequired": 80000, "dominanceWinsRequired": 3, "sizeClass": "giant",
+      "stats": { "spd": 6, "sta": 6, "hp": 10, "bite": 7, "nose": 5, "stl": 3 },
+      "ability": { "id": "titan_stomp", "name": "Titan Stomp", "cooldownSec": 22, "effect": "6 m AoE, 1.5x damage, knocks down. Passive: can reach high shelves/ledges." },
+      "territory": { "id": "r5_great_dane", "regionId": "r5_wild_estates", "centerXZ": [200, -600], "sizeM": [300, 300], "theme": "Mansion estate with oversized rooms" } },
+
+    { "id": "alpha_wolfdog", "name": "Alpha Wolfdog", "tier": 20, "xpRequired": 100000, "dominanceWinsRequired": 3, "sizeClass": "giant",
+      "stats": { "spd": 9, "sta": 9, "hp": 9, "bite": 9, "nose": 9, "stl": 7 },
+      "ability": { "id": "pack_leader", "name": "Pack Leader", "cooldownSec": 45, "effect": "Party within 30 m gets +10% damage and speed for 10 s." },
+      "territory": { "id": "r5_alpha", "regionId": "r5_wild_estates", "centerXZ": [0, -1000], "sizeM": [400, 300], "theme": "Wild forest and summit (endgame)" } }
+  ]
+}

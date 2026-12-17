@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Dog Culture</title>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #9ad1f5; font-family: system-ui, sans-serif; }
+      canvas { display: block; }
+      #hud { position: fixed; left: 16px; top: 16px; color: #1b2733; text-shadow: 0 1px 0 rgba(255,255,255,.6); pointer-events: none; }
+      #hud .name { font-weight: 700; font-size: 18px; }
+      .bar { width: 220px; height: 12px; background: rgba(0,0,0,.25); border-radius: 6px; margin-top: 6px; overflow: hidden; }
+      .bar > i { display: block; height: 100%; }
+      #hp > i { background: #e5484d; } #st > i { background: #f5a524; } #xp > i { background: #3e63dd; } #dom > i { background: #8e4ec6; }
+      #status { position: fixed; right: 16px; top: 16px; color: #1b2733; font-size: 13px; text-align: right; }
+      #help { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); color: #1b2733; font-size: 13px; background: rgba(255,255,255,.65); padding: 6px 12px; border-radius: 8px; }
+    </style>
+  </head>
+  <body>
+    <div id="hud">
+      <div class="name" id="who">Connecting...</div>
+      <div class="bar" id="hp"><i></i></div>
+      <div class="bar" id="st"><i></i></div>
+      <div class="bar" id="xp" title="XP to next breed"><i></i></div>
+      <div class="bar" id="dom" title="Dominance wins to next breed"><i></i></div>
+    </div>
+    <div id="status"></div>
+    <div id="help">Click to look around · WASD move · Shift sprint · Space jump</div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

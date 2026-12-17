@@ -1,0 +1,11 @@
+services:
+  dog-culture:
+    build: .
+    image: dog-culture:latest
+    container_name: dog-culture
+    restart: unless-stopped
+    ports:
+      # Bound to localhost only: cloudflared on the host reaches it, the internet cannot.
+      - "127.0.0.1:4029:4029"
+    environment:
+      PORT: "4029"

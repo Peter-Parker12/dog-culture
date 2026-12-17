@@ -706,3 +706,28 @@ Checks: `pnpm test` and `pnpm typecheck`. With a server running as `DOG_SHIELD_S
 
 Each area has its own cap of 50 people (`MAX_HUMANS_PER_AREA`, checked per zone via `humanZoneOf`). About 112 humans in total: city 45, suburbs 24 (neighbors strolling the street round each block), forest 28 (trekkers on the three trails, tourists near Paw Creek, campers circling the campsite fire) and countryside 14 (farmers in each farmyard, trekkers on the dirt roads).
 New roles `camper`, `trekker`, `farmer` have their own outfits and appear in greeting/bark missions (Campfire Buddies, Trail Friend, Farm Visit, etc.). Routes live in `missionWorld.ts` (`HUMAN_ROUTES`, `ROUTE_ZONE`).
+
+## Sài Gòn makeover (city = Ho Chi Minh City, District 1)
+
+- The 4x4 grid city now reads as Saigon: shop/diner/apartment/alley blocks use the `tube` style (nhà ống, narrow colourful strips with balconies, shutters and overhead cables) with Vietnamese shop signs (PHỞ 24, CÀ PHÊ SỮA, BÁNH MÌ ...).
+- Landmarks (`HUB_LANDMARKS`, one collider each, built in `apps/client/src/world/landmarks.ts`): Bến Thành Market (clock tower), Notre-Dame Cathedral (twin spires), Bitexco Tower (helipad), Landmark 81, Independence Palace (lattice screen, flag) and the Saigon Central Post Office. Each has a "Visit …" Explore mission. The plaza with the fountain is the Nguyễn Huệ walking street, with Vietnamese flags.
+- Motorbikes everywhere: parked rows along kerbs (`layout.bikes`) and 16 moving bikes (+8 cars) in traffic, with helmeted riders, sometimes two up. Same damage rule as cars.
+- Paw Creek is now the Saigon River (bridge: Thủ Thiêm Bridge); the city zone banner is "Sài Gòn · District 1".
+
+## Ho Chi Minh City map (Districts 1, 2, 3 and Bình Thạnh)
+
+Replaces the earlier forest, suburbs and countryside. World is still +/-450 m; the road grid has a 75 m pitch (`ROAD_LINES` in `outskirts.ts`) and continues the hub's three roads.
+
+| Area | Where | Landmarks |
+|---|---|---|
+| District 1 (hub) | centre | Bến Thành Market, Notre-Dame, Post Office, Independence Palace, Bitexco, Opera House, City Hall, Nguyễn Huệ plaza |
+| District 3 | west | War Remnants Museum, Turtle Lake, Xá Lợi and Vĩnh Nghiêm pagodas, Tân Định Church |
+| Bình Thạnh | north, across the Thị Nghè canal | Landmark 81, Vinhomes Central Park, Saigon Pearl, Bà Chiểu Market, Lăng Ông, Văn Thánh Park, Saigon Zoo, Bình Quới |
+| District 2 / Thủ Đức | east, across the Saigon River | Thảo Điền villas, Masteri, Thủ Thiêm Eco Park, Tunnel, Sala, Metropole, Cát Lái Port |
+| Saigon riverside | south | Dragon House Wharf, Ba Son, Bạch Đằng promenade, Khánh Hội port |
+
+- 128 blocks (`layout.cells`: tube, mid, tower, villa, park, port, plaza), ~1,150 outskirt buildings rendered as merged meshes, ~1,800 trees, 16 bridges over the river and canal.
+- Landmarks are `layout.districtLandmarks` (collider + client builder per `kind` in `world/landmarks.ts`). Each has a mission point (`layout.landmarks`) and a "Journey" mission; each district has a Grand Tour mission.
+- People: roles `monk` (pagodas), `student`, `driver` (xe ôm) replace campers, trekkers and farmers. Cap 50 per district (`humanZoneOf`).
+- Traffic: 106 vehicles, cap 30 per district, each spec has its own road stretch (`min`/`max`).
+- No interest management yet: every client receives every person and vehicle (about 260 moving entities).

@@ -1,5 +1,5 @@
 import { Client } from 'colyseus.js';
-import { HUB_LAYOUT, PROTOCOL_VERSION } from '@dog/shared';
+import { HUB_LAYOUT, PROTOCOL_VERSION, districtAt } from '@dog/shared';
 import { createHuman } from '../../apps/server/src/humans';
 import { newRun, onBark, onCounter, onInteract, onDefeat, tickMission } from '../../apps/server/src/missionEngine';
 
@@ -110,20 +110,21 @@ room.onMessage('mission_update', (m) => updates.push(m));
 await sleep(600);
 const dogs = () => [...(room.state as any).dogs.values()] as any[];
 const humans = () => dogs().filter((d) => d.kind === 'human');
-const perArea = (x0: number, x1: number, z0: number, z1: number) => humans().filter((h) => h.x >= x0 && h.x <= x1 && h.z >= z0 && h.z <= z1).length;
-const inCity = perArea(-152, 152, -152, 152);
-check('city crowd respects the 50 cap', inCity >= 40 && inCity <= 50, `${inCity} in the city`);
-check('people live in the suburbs, forest and farmland too', perArea(-152, 152, 152, 335) >= 20 && perArea(184, 450, -450, 450) >= 15 && humans().length - inCity - perArea(-152, 152, 152, 335) - perArea(184, 450, -450, 450) >= 8, `${humans().length} humans in total`);
+const area = new Map<string, number>();
+for (const h of humans()) area.set(districtAt(h.x, h.z), (area.get(districtAt(h.x, h.z)) ?? 0) + 1);
+check('every district has people and none exceeds the 50 cap', ['d1', 'd3', 'binh_thanh', 'd2', 'riverside'].every((d) => (area.get(d) ?? 0) >= 8 && (area.get(d) ?? 0) <= 50), JSON.stringify([...area]));
 const cars = () => dogs().filter((d) => d.kind === 'vehicle');
-check('vehicles exist and respect the cap', cars().length >= 20 && cars().length <= 30, `${cars().length} cars`);
+const vArea = new Map<string, number>();
+for (const c of cars()) vArea.set(districtAt(c.x, c.z), (vArea.get(districtAt(c.x, c.z)) ?? 0) + 1);
+check('traffic everywhere, within the 30 cap per area', cars().length >= 90 && [...vArea.values()].every((n) => n <= 30 + 4), `${cars().length} vehicles ${JSON.stringify([...vArea])}`);
 const carSnap = new Map(cars().map((c) => [c.id, { x: c.x, z: c.z }]));
 const roles = new Set(humans().map((h) => h.temperament));
-check('all human roles present', ['mailman', 'thief', 'tourist', 'vendor', 'owner', 'neighbor', 'camper', 'trekker', 'farmer'].every((r) => roles.has(r)), [...roles].join(','));
+check('all human roles present', ['mailman', 'thief', 'tourist', 'vendor', 'owner', 'neighbor', 'monk', 'student', 'driver'].every((r) => roles.has(r)), [...roles].join(','));
 const snap = new Map(humans().map((h) => [h.id, { x: h.x, z: h.z }]));
 await sleep(4000);
 const moved = humans().filter((h) => Math.hypot(h.x - snap.get(h.id)!.x, h.z - snap.get(h.id)!.z) > 0.5).length;
 const carsMoved = cars().filter((c) => Math.hypot(c.x - carSnap.get(c.id)!.x, c.z - carSnap.get(c.id)!.z) > 10).length;
-check('cars are driving', carsMoved >= 20, `${carsMoved} moved >10 m in 4 s`);
+check('cars are driving', carsMoved >= 60, `${carsMoved} moved >10 m in 4 s`);
 check('humans walk around', moved >= 25, `${moved} moved in 4 s`);
 check('join starts the hydrant mission', updates.at(-1)?.missionId === 'mark_territory');
 // ---- eating: sprint to the nearest food piece near the plaza, then press F

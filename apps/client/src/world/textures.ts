@@ -32,6 +32,7 @@ export const PALETTES: Record<BuildingStyle, string[]> = {
   warehouse: ['#8b9298', '#7d868c', '#9a8f7a', '#6f7e86', '#a3a79f', '#8e8a84'],
   shop: ['#d9b48a', '#c97b63', '#e0cfa8', '#b9c7a4', '#cf9d9a', '#a9bfd0'],
   house: ['#e8c9a0', '#cfe0d0', '#d9d0e8', '#f0d6c8', '#c8dbe8', '#e8e0b8'],
+  tube: ['#f2d16b', '#e8a0a8', '#8fc4c0', '#f0b072', '#b9a3d6', '#9cc77a'],
 };
 
 function drawWindow(g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, frame: string, lit: boolean) {
@@ -88,6 +89,41 @@ export function facadeTexture(style: BuildingStyle, tint: number): THREE.Texture
       }
     }
     speckle(g, w, h, 1800);
+    if (style === 'tube') {
+      // Saigon tube houses: narrow, differently coloured strips with balconies, shutters and tangled wires.
+      const strips = 2; // 128 px per strip of 3 m
+      const hues = ['#f2d16b', '#e8a0a8', '#8fc4c0', '#f0b072', '#b9a3d6', '#9cc77a', '#e86a5a', '#f2efe6'];
+      for (let sx = 0; sx < strips; sx++) {
+        const x0 = sx * 128;
+        g.fillStyle = hues[(tint * 3 + sx * 5) % hues.length];
+        g.fillRect(x0, 0, 126, h);
+        g.fillStyle = 'rgba(0,0,0,0.25)';
+        g.fillRect(x0 + 126, 0, 2, h);
+        speckle(g, 126, h, 300);
+        for (let fy = 0; fy < 2; fy++) {
+          const y = fy * 128;
+          g.fillStyle = '#6f4d38'; // shutter door / window
+          g.fillRect(x0 + 24, y + 20, 80, 62);
+          g.fillStyle = (sx + fy) % 3 === 0 ? '#ffe39a' : '#2f4558';
+          g.fillRect(x0 + 30, y + 26, 68, 50);
+          g.fillStyle = '#4a4f55'; // balcony railing
+          g.fillRect(x0 + 10, y + 96, 108, 6);
+          for (let r = 0; r < 9; r++) g.fillRect(x0 + 14 + r * 12, y + 82, 3, 16);
+          g.fillStyle = 'rgba(40,120,60,0.8)'; // potted plants
+          g.fillRect(x0 + 18 + ((sx + fy) % 2) * 40, y + 90, 22, 8);
+          g.fillStyle = 'rgba(0,0,0,0.2)';
+          g.fillRect(x0, y + 124, 126, 4);
+        }
+      }
+      g.strokeStyle = 'rgba(20,20,20,0.5)'; // overhead cables
+      g.lineWidth = 1;
+      for (let k = 0; k < 3; k++) {
+        g.beginPath();
+        g.moveTo(0, 8 + k * 6);
+        g.quadraticCurveTo(w / 2, 20 + k * 6, w, 8 + k * 6);
+        g.stroke();
+      }
+    }
     if (style === 'glass') {
       const grad = g.createLinearGradient(0, 0, w, h);
       grad.addColorStop(0, 'rgba(255,255,255,0.35)');
@@ -106,6 +142,8 @@ export function facadeTexture(style: BuildingStyle, tint: number): THREE.Texture
           g.fillRect(cx * 64 + 3, cy * 64 + 3, 58, 58);
         }
       }
+    } else if (style === 'tube') {
+      // drawn above
     } else if (style === 'warehouse') {
       for (let cx = 0; cx < 2; cx++) drawWindow(g, cx * 128 + 44, 22, 40, 22, '#4b5258', rnd() < 0.2);
     } else {

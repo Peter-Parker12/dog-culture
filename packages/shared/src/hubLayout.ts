@@ -16,7 +16,7 @@ export interface Rect {
   maxZ: number;
 }
 
-export type BuildingStyle = 'brick' | 'stucco' | 'glass' | 'shop' | 'warehouse' | 'house';
+export type BuildingStyle = 'brick' | 'stucco' | 'glass' | 'shop' | 'warehouse' | 'house' | 'tube';
 export type Side = 'n' | 's' | 'e' | 'w';
 export type BlockKind =
   | 'tower'
@@ -105,7 +105,27 @@ export const FOUNTAIN = { x: 0, z: -9, r: 2.6 };
 export const PLAZA_RADIUS = 16;
 export const PARK_CENTER = { x: 38.5, z: 38.5 };
 
-export const SHOP_SIGNS = ['PAWS CAFE', 'BONE & CO', 'FETCH MARKET', 'TREAT SHOP', 'VET', 'GROOMING', 'DOG BAKERY', 'LEASH & CO'];
+export const SHOP_SIGNS = ['PHỞ 24', 'CÀ PHÊ SỮA', 'BÁNH MÌ', 'TIỆM THÚ CƯNG', 'BÚN BÒ HUẾ', 'CƠM TẤM', 'TRÀ ĐÁ', 'XE MÁY'];
+
+/** Ho Chi Minh City landmarks dropped into the grid (each is one solid collider). */
+export interface HubLandmark {
+  id: 'ben_thanh' | 'cathedral' | 'bitexco' | 'opera' | 'city_hall' | 'palace' | 'post_office';
+  name: string;
+  x: number;
+  z: number;
+  hx: number;
+  hz: number;
+  height: number;
+}
+export const HUB_LANDMARKS: HubLandmark[] = [
+  { id: 'ben_thanh', name: 'Bến Thành Market', x: -37, z: -46, hx: 15, hz: 6, height: 9 },
+  { id: 'cathedral', name: 'Notre-Dame Cathedral', x: -115.5, z: 38.5, hx: 7, hz: 9, height: 16 },
+  { id: 'bitexco', name: 'Bitexco Tower', x: -115.5, z: -115.5, hx: 6, hz: 6, height: 66 },
+  { id: 'opera', name: 'Saigon Opera House', x: -38.5, z: -114, hx: 9, hz: 6, height: 16 },
+  { id: 'city_hall', name: 'Ho Chi Minh City Hall', x: 115.5, z: -38.5, hx: 10, hz: 6, height: 20 },
+  { id: 'palace', name: 'Independence Palace', x: 38.5, z: 21, hx: 14, hz: 5, height: 11 },
+  { id: 'post_office', name: 'Saigon Central Post Office', x: 38.5, z: -38.5, hx: 10, hz: 6, height: 12 },
+];
 
 export interface FoodPiece {
   id: string;
@@ -128,6 +148,9 @@ export interface HubLayout {
   stalls: PropPoint[];
   hydrants: PropPoint[];
   hurdles: PropPoint[];
+  /** Parked motorbikes (Saigon's favourite vehicle). */
+  bikes: PropPoint[];
+  landmarks: HubLandmark[];
   fences: FenceSeg[];
   obstacles: AABB[];
 }
@@ -155,11 +178,11 @@ const ALL: Side[] = ['n', 's', 'e', 'w'];
 const KIND_CONFIG: Partial<Record<BlockKind, KindConfig>> = {
   tower: { sides: ALL, depth: [12, 15], floors: [7, 10], styles: ['glass', 'brick'] },
   office: { sides: ALL, depth: [11, 14], floors: [4, 6], styles: ['stucco', 'glass', 'brick'] },
-  apartments: { sides: ALL, depth: [11, 13], floors: [5, 7], styles: ['brick', 'stucco'] },
+  apartments: { sides: ALL, depth: [11, 13], floors: [4, 7], styles: ['tube', 'stucco', 'tube'] },
   market: { sides: ['n', 'w'], depth: [9, 11], floors: [1, 2], styles: ['shop'] },
-  shops: { sides: ALL, depth: [10, 12], floors: [2, 4], styles: ['shop', 'brick'] },
-  diner: { sides: ALL, depth: [10, 12], floors: [2, 3], styles: ['shop', 'stucco'] },
-  houses: { sides: ALL, depth: [8, 10], floors: [2, 3], styles: ['house'], setback: 3, fenced: true },
+  shops: { sides: ALL, depth: [10, 12], floors: [3, 5], styles: ['tube', 'tube', 'shop'] },
+  diner: { sides: ALL, depth: [10, 12], floors: [3, 5], styles: ['tube', 'shop'] },
+  houses: { sides: ALL, depth: [8, 10], floors: [3, 5], styles: ['tube'] },
   warehouse: { sides: ['n', 's'], depth: [16, 20], floors: [2, 3], styles: ['warehouse'] },
 };
 
@@ -188,10 +211,13 @@ export function generateHubLayout(seed = 20260601): HubLayout {
     trashCans: [],
     food: [],
     hurdles: [],
+    bikes: [],
+    landmarks: HUB_LANDMARKS,
     fences: [],
     obstacles: [],
   };
   const obs = layout.obstacles;
+  for (const l of HUB_LANDMARKS) obs.push({ minX: l.x - l.hx, maxX: l.x + l.hx, minZ: l.z - l.hz, maxZ: l.z + l.hz, height: l.height });
 
   /** Adds a prop collider unless it overlaps something or a reserved point. */
   const tryAdd = (b: AABB, margin = 0.4): boolean => {
@@ -241,7 +267,12 @@ export function generateHubLayout(seed = 20260601): HubLayout {
           else if (side === 's') r = { minX: pos, maxX: pos + w, minZ: lot.maxZ - setback - d, maxZ: lot.maxZ - setback };
           else if (side === 'w') r = { minX: lot.minX + setback, maxX: lot.minX + setback + d, minZ: pos, maxZ: pos + w };
           else r = { minX: lot.maxX - setback - d, maxX: lot.maxX - setback, minZ: pos, maxZ: pos + w };
-          const height = style === 'house' ? floors * 3 + 0.5 : Math.max(floors * 3.2, style === 'shop' ? 4.2 : 3.2);
+          const height = style === 'house' ? floors * 3 + 0.5 : Math.max(floors * (style === 'tube' ? 3.4 : 3.2), style === 'shop' || style === 'tube' ? 4.4 : 3.2);
+          if (RESERVED.some((q) => r.minX - q.r < q.x && r.maxX + q.r > q.x && r.minZ - q.r < q.z && r.maxZ + q.r > q.z)) {
+            pos += w + 3.5; // keep hydrants, spawn and the champion clear of walls
+            n++;
+            continue;
+          }
           const bld: BuildingDef = {
             ...r,
             height,
@@ -250,8 +281,8 @@ export function generateHubLayout(seed = 20260601): HubLayout {
             floors,
             tint: Math.floor(rng() * 6),
             front: side,
-            sign: style === 'shop' ? pick(SHOP_SIGNS) : undefined,
-            awning: style === 'shop' ? Math.floor(rng() * 5) : undefined,
+            sign: style === 'shop' || style === 'tube' ? pick(SHOP_SIGNS) : undefined,
+            awning: style === 'shop' || style === 'tube' ? Math.floor(rng() * 5) : undefined,
           };
           layout.buildings.push(bld);
           obs.push({ minX: r.minX, maxX: r.maxX, minZ: r.minZ, maxZ: r.maxZ, height });
@@ -418,7 +449,14 @@ export function generateHubLayout(seed = 20260601): HubLayout {
           const x = axis === 'x' ? lane : t + rand(-1.5, 1.5);
           const z = axis === 'x' ? t + rand(-1.5, 1.5) : lane;
           const alongZ = axis === 'x';
-          if (tryAdd(box(x, z, alongZ ? 1.0 : 2.2, alongZ ? 2.2 : 1.0, 1.5), 0.5)) {
+          if (rng() < 0.7) {
+            // a row of parked motorbikes along the kerb
+            for (let m = 0; m < 3; m++) {
+              const bx = alongZ ? x : x + m * 0.8;
+              const bz = alongZ ? z + m * 0.8 : z;
+              if (tryAdd(box(bx, bz, alongZ ? 0.3 : 0.9, alongZ ? 0.9 : 0.3, 1.0), 0.15)) layout.bikes.push({ x: bx, z: bz, rot: alongZ ? 0 : Math.PI / 2, variant: Math.floor(rng() * 8) });
+            }
+          } else if (tryAdd(box(x, z, alongZ ? 1.0 : 2.2, alongZ ? 2.2 : 1.0, 1.5), 0.5)) {
             layout.cars.push({ x, z, rot: alongZ ? 0 : Math.PI / 2, variant: Math.floor(rng() * 8) });
           }
         }
@@ -453,7 +491,11 @@ export function generateHubLayout(seed = 20260601): HubLayout {
         if (rng() > 0.4) continue;
         const x = t + rand(-1.5, 1.5);
         const z = curb - s * 1.5;
-        if (tryAdd(box(x, z, 2.2, 1.0, 1.5), 0.5)) layout.cars.push({ x, z, rot: Math.PI / 2, variant: Math.floor(rng() * 8) });
+        if (rng() < 0.7) {
+          for (let m = 0; m < 3; m++) {
+            if (tryAdd(box(x + m * 0.8, z, 0.9, 0.3, 1.0), 0.15)) layout.bikes.push({ x: x + m * 0.8, z, rot: Math.PI / 2, variant: Math.floor(rng() * 8) });
+          }
+        } else if (tryAdd(box(x, z, 2.2, 1.0, 1.5), 0.5)) layout.cars.push({ x, z, rot: Math.PI / 2, variant: Math.floor(rng() * 8) });
       }
     }
   }

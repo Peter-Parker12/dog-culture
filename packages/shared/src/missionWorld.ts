@@ -1,7 +1,7 @@
 import { HUB_LAYOUT, FOUNTAIN } from './hubLayout';
 import type { AABB } from './movement';
 import { MAX_HUMANS_PER_AREA } from './constants';
-import { SUBURB_COLS, SUBURB_ROWS, WORLD_LAYOUT } from './outskirts';
+import { WORLD_LAYOUT, ROAD_LINES, type DistrictId } from './outskirts';
 
 /** Everything the human NPCs and the extra missions need from the (deterministic) hub layout. */
 
@@ -44,7 +44,7 @@ export const HUMAN_ROUTES: { x: number; z: number }[][] = HUB_LAYOUT.blocks
     ];
   });
 
-export type HumanRole = 'neighbor' | 'tourist' | 'vendor' | 'mailman' | 'thief' | 'owner' | 'camper' | 'trekker' | 'farmer';
+export type HumanRole = 'neighbor' | 'tourist' | 'vendor' | 'mailman' | 'thief' | 'owner' | 'monk' | 'student' | 'driver';
 
 export interface HumanSpec {
   role: HumanRole;
@@ -102,14 +102,14 @@ export const HUMAN_LABEL: Record<HumanRole, string> = {
   mailman: 'Mailman',
   thief: 'Suspicious Stranger',
   owner: 'Stick Owner',
-  camper: 'Camper',
-  trekker: 'Trekker',
-  farmer: 'Farmer',
+  monk: 'Monk',
+  student: 'Student',
+  driver: 'Xe Ôm Driver',
 };
 
-// ---- pedestrians outside the city: suburbs, forest, countryside (each area has its own 50-person cap)
-export type HumanZone = 'city' | 'suburbs' | 'forest' | 'country';
-export const ROUTE_ZONE: HumanZone[] = HUMAN_ROUTES.map(() => 'city');
+// ---- pedestrians in the other districts (each area has its own 50-person cap)
+export type HumanZone = DistrictId;
+export const ROUTE_ZONE: HumanZone[] = HUMAN_ROUTES.map(() => 'd1');
 const addRoute = (zone: HumanZone, pts: { x: number; z: number }[]) => {
   HUMAN_ROUTES.push(pts);
   ROUTE_ZONE.push(zone);
@@ -121,33 +121,32 @@ const rectLoop = (x0: number, x1: number, z0: number, z1: number) => [{ x: x0, z
   const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
   const person = (role: HumanRole, route: number, speed: number, idle: number, k: number, n: number) =>
     HUMAN_SPECS.push({ role, name: '', route, start: (k / n + rnd() * 0.1) % 1, speed: speed * (0.85 + rnd() * 0.3), idle, reverse: k % 2 === 1 });
-  // Suburbs: neighbors stroll along the street edge round every block.
-  for (const [x0, x1] of SUBURB_COLS) {
-    for (const [z0, z1] of SUBURB_ROWS) {
-      const r = addRoute('suburbs', rectLoop(x0 - 0.8, x1 + 0.8, z0 - 0.8, z1 + 0.8));
-      for (let k = 0; k < 2; k++) person('neighbor', r, 1.35, 0.3, k, 2);
-    }
-  }
-  // Forest: trekkers on the three trails, tourists near the creek, campers round the fire.
-  for (const [i, tz] of [-75, 0, 75].entries()) {
-    const r = addRoute('forest', rectLoop(196, 425, tz - 1.4, tz + 1.4));
-    for (let k = 0; k < 3; k++) person('trekker', r, 1.7, 0.2, k, 3);
-    if (i === 1) {
-      const t = addRoute('forest', rectLoop(190, 245, -1.6, 1.6));
-      for (let k = 0; k < 4; k++) person('tourist', t, 1.1, 0.5, k, 4);
-    }
-  }
-  const camp = WORLD_LAYOUT.campsite;
-  const ring = addRoute('forest', Array.from({ length: 10 }, (_, i) => ({ x: camp.x + Math.cos((i / 10) * Math.PI * 2) * 7.5, z: camp.z + Math.sin((i / 10) * Math.PI * 2) * 7.5 })));
-  for (let k = 0; k < 6; k++) person('camper', ring, 0.7, 0.75, k, 6);
-  // Countryside: farmers working each farmyard, hikers on the dirt roads.
-  for (const f of WORLD_LAYOUT.farms) {
-    const r = addRoute('country', rectLoop(f.cx - 4, f.cx + 24, f.cz - 1, f.cz + 18));
-    for (let k = 0; k < 2; k++) person('farmer', r, 1.0, 0.55, k, 2);
-  }
-  for (const [x0, x1, z0, z1] of [[-1.5, 1.5, -430, -170], [-430, -170, -1.5, 1.5], [-1.5, 1.5, 360, 430]] as const) {
-    const r = addRoute('country', rectLoop(x0, x1, z0, z1));
-    for (let k = 0; k < 2; k++) person('trekker', r, 1.6, 0.2, k, 2);
+  const perZone: Record<string, number> = {};
+  // Walkers on the kerb round most blocks (inset 2.2 m: between the street trees and the shopfronts).
+  WORLD_LAYOUT.cells.forEach((c, i) => {
+    if (c.kind === 'port' || c.kind === 'plaza') return;
+    if ((i * 7 + 3) % 3 !== 0 && c.kind !== 'park') return; // roughly one block in three
+    const n = perZone[c.district] ?? 0;
+    if (n >= 40) return;
+    const r = c.rect;
+    const route = addRoute(c.district, rectLoop(r.minX + 2.2, r.maxX - 2.2, r.minZ + 2.2, r.maxZ - 2.2));
+    const roles: HumanRole[] = c.kind === 'park' ? ['tourist', 'owner'] : c.kind === 'tower' ? ['student', 'tourist'] : ['neighbor', rnd() < 0.3 ? 'vendor' : rnd() < 0.5 ? 'driver' : 'neighbor'];
+    roles.forEach((role, k) => person(role, route, role === 'driver' ? 1.6 : 1.3, 0.3, k, roles.length));
+    perZone[c.district] = n + roles.length;
+  });
+  // Landmark crowds: monks round the pagodas, tourists at the museums, markets and wharf, students and drivers about.
+  for (const l of WORLD_LAYOUT.districtLandmarks) {
+    const loop = (rx: number, rz: number) => rectLoop(l.x - rx, l.x + rx, l.z - rz, l.z + rz);
+    const who: HumanRole[] =
+      l.kind === 'pagoda' || l.kind === 'temple' ? ['monk', 'monk', 'tourist'] :
+      l.kind === 'museum' || l.kind === 'church' || l.kind === 'monument' ? ['tourist', 'tourist', 'student'] :
+      l.kind === 'market' ? ['vendor', 'vendor', 'tourist', 'driver'] :
+      l.kind === 'wharf' || l.kind === 'portal' || l.kind === 'gate' ? ['tourist', 'driver'] : [];
+    if (!who.length) continue;
+    if ((perZone[l.district] ?? 0) + who.length > 48) continue;
+    const route = addRoute(l.district, loop(l.hx + 4.5, l.hz + 4.5));
+    who.forEach((role, k) => person(role, route, role === 'monk' ? 0.8 : 1.1, role === 'monk' ? 0.6 : 0.4, k, who.length));
+    perZone[l.district] = (perZone[l.district] ?? 0) + who.length;
   }
 }
 /** Which area a spawn belongs to (the cap applies per area). */
@@ -171,7 +170,7 @@ export const NOTE_SPOT: Pt = pt('note', -10, 8, 1.5);
 export const FAR_DISTRICT: Pt = pt('far_district', 112, 112, 1.5);
 void FOUNTAIN;
 
-/** Moving traffic. Cars loop along the four outer roads (the plaza roads stay clear for spawning). */
+/** Moving traffic. Vehicles loop along the roads of their area; the plaza roads stay clear for spawning. */
 export interface VehicleSpec {
   /** 'x': drives along x at constant z. 'z': drives along z at constant x. */
   axis: 'x' | 'z';
@@ -182,27 +181,44 @@ export interface VehicleSpec {
   start: number;
   speed: number;
   variant: number;
+  /** Saigon runs on motorbikes. */
+  type: 'car' | 'bike';
+  /** The area (cap group) this vehicle counts against, and the stretch of road it drives. */
+  area: DistrictId;
+  min: number;
+  max: number;
 }
 export const VEHICLE_LIMIT = 145;
 export const VEHICLE_SPECS: VehicleSpec[] = (() => {
   const out: VehicleSpec[] = [];
   let n = 0;
-  for (const axis of ['x', 'z'] as const) {
-    for (const road of [-75, 75]) {
-      for (const dir of [1, -1] as const) {
-        for (let k = 0; k < 3; k++) {
-          out.push({
-            axis,
-            lane: road + (dir === 1 ? 2.2 : -2.2),
-            dir,
-            start: -VEHICLE_LIMIT + ((k * 97 + n * 41 + (dir === 1 ? 0 : 50)) % (VEHICLE_LIMIT * 2)),
-            speed: 7 + ((n * 7) % 5),
-            variant: n,
-          });
-          n++;
-        }
+  const add = (area: DistrictId, axis: 'x' | 'z', road: number, min: number, max: number, perDir: number) => {
+    for (const dir of [1, -1] as const) {
+      for (let k = 0; k < perDir; k++) {
+        const span = max - min;
+        out.push({
+          axis,
+          lane: road + (dir === 1 ? 2.2 : -2.2),
+          dir,
+          start: min + ((k * 97 + n * 41 + (dir === 1 ? 0 : 50)) % span),
+          speed: k === 0 ? 7 + ((n * 7) % 5) : 9 + ((n * 7) % 5),
+          variant: n,
+          type: k === 0 ? 'car' : 'bike',
+          area,
+          min,
+          max,
+        });
+        n++;
       }
     }
-  }
+  };
+  // District 1: the outer city ring (unchanged)
+  for (const axis of ['x', 'z'] as const) for (const road of [-75, 75]) add('d1', axis, road, -VEHICLE_LIMIT, VEHICLE_LIMIT, 3);
+  // The other districts: two long roads each, kept inside the district.
+  add('d3', 'z', -232, -440, 440, 3); add('d3', 'z', -307, -440, 440, 3); add('d3', 'x', -232, -440, -170, 3); add('d3', 'x', 232, -440, -170, 2);
+  add('binh_thanh', 'x', -232, -140, 150, 3); add('binh_thanh', 'x', -307, -140, 150, 3); add('binh_thanh', 'z', -75, -440, -180, 2); add('binh_thanh', 'z', 75, -440, -180, 2);
+  add('d2', 'z', 232, -440, 440, 3); add('d2', 'z', 307, -440, 440, 3); add('d2', 'x', -232, 195, 440, 2); add('d2', 'x', 232, 195, 440, 2);
+  add('riverside', 'x', 232, -140, 150, 3); add('riverside', 'x', 307, -140, 150, 3); add('riverside', 'z', -75, 180, 440, 2); add('riverside', 'z', 75, 180, 440, 2);
+  void ROAD_LINES;
   return out;
 })();

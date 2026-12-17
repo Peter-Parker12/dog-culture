@@ -1,4 +1,4 @@
-import { HUB_LAYOUT, HUB_HALF, WORLD_HALF, WORLD_LAYOUT, FOREST_RECT, SUBURB_RECT, ROADS_X, ROADS_Z, PARK_CENTER, FOUNTAIN, HUB_SAFE_ZONES } from '@dog/shared';
+import { HUB_LAYOUT, HUB_HALF, WORLD_HALF, WORLD_LAYOUT, ROADS_X, ROADS_Z, PARK_CENTER, FOUNTAIN, HUB_SAFE_ZONES } from '@dog/shared';
 import { settings } from './settings';
 
 const SIZE = 180; // css px
@@ -20,17 +20,12 @@ base.width = base.height = WORLD_HALF * 2 * BASE_PPM;
   b.fillStyle = '#6f9a58';
   b.fillRect(-WORLD_HALF, -WORLD_HALF, WORLD_HALF * 2, WORLD_HALF * 2);
   const rect = (r: { minX: number; maxX: number; minZ: number; maxZ: number }) => b.fillRect(r.minX, r.minZ, r.maxX - r.minX, r.maxZ - r.minZ);
-  b.fillStyle = '#3f6a3a';
-  rect(FOREST_RECT);
-  b.fillStyle = '#7fae62';
-  rect(SUBURB_RECT);
-  const crops = ['#d6b84f', '#6fa83a', '#7a5c3c', '#8bbf5b'];
-  for (const f of WORLD_LAYOUT.fields) {
-    b.fillStyle = crops[f.crop];
-    rect(f.rect);
+  for (const c of WORLD_LAYOUT.cells) {
+    b.fillStyle = c.kind === 'park' || c.kind === 'villa' ? '#6bb05a' : c.kind === 'port' ? '#8c8f92' : '#b9b3a4';
+    rect(c.rect);
   }
   for (const r of WORLD_LAYOUT.roads) {
-    b.fillStyle = r.kind === 'dirt' ? '#b39468' : '#4a4f55';
+    b.fillStyle = '#4a4f55';
     rect(r.rect);
   }
   b.fillStyle = '#7b6d62';
@@ -41,8 +36,8 @@ base.width = base.height = WORLD_HALF * 2 * BASE_PPM;
     b.arc(t.x, t.z, 2.2 * t.s, 0, Math.PI * 2);
     b.fill();
   }
-  b.fillStyle = '#3d8fc4';
   for (const w of WORLD_LAYOUT.water) {
+    b.fillStyle = w.kind === 'pond' ? '#3d8fc4' : '#9c8a62';
     for (const r of w.rects) rect(r);
     if (w.circle) {
       b.beginPath();
@@ -50,8 +45,10 @@ base.width = base.height = WORLD_HALF * 2 * BASE_PPM;
       b.fill();
     }
   }
-  b.fillStyle = '#8b6a43';
+  b.fillStyle = '#b9b6ae';
   for (const br of WORLD_LAYOUT.bridges) rect(br.rect);
+  b.fillStyle = '#e8b04a';
+  for (const l of WORLD_LAYOUT.districtLandmarks) if (l.hx > 0) b.fillRect(l.x - l.hx, l.z - l.hz, l.hx * 2, l.hz * 2);
   for (const bl of HUB_LAYOUT.blocks) {
     b.fillStyle = bl.kind === 'park' || bl.kind === 'dogpark' ? '#5f9c4f' : '#b9b3a4';
     b.fillRect(bl.rect.minX, bl.rect.minZ, bl.rect.maxX - bl.rect.minX, bl.rect.maxZ - bl.rect.minZ);
@@ -66,6 +63,8 @@ base.width = base.height = WORLD_HALF * 2 * BASE_PPM;
   for (const r of ROADS_Z) b.fillRect(-HUB_HALF, r.c - 0.3, HUB_HALF * 2, 0.6);
   b.fillStyle = '#7b6d62';
   for (const bd of HUB_LAYOUT.buildings) b.fillRect(bd.minX, bd.minZ, bd.maxX - bd.minX, bd.maxZ - bd.minZ);
+  b.fillStyle = '#e8b04a';
+  for (const l of HUB_LAYOUT.landmarks) b.fillRect(l.x - l.hx, l.z - l.hz, l.hx * 2, l.hz * 2);
   b.fillStyle = '#4f8f4a';
   for (const t of HUB_LAYOUT.trees) {
     b.beginPath();

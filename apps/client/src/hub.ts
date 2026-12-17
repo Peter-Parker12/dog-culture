@@ -22,6 +22,7 @@ import {
   buildStall,
   buildStatue,
   buildTunnel,
+  bikeGeometries,
   carGeometries,
   crateGeometry,
   dumpsterGeometry,
@@ -162,7 +163,7 @@ function buildBuilding(parent: THREE.Object3D, b: BuildingDef, rim: Inst[], unit
   };
   if (b.style === 'warehouse') {
     add(new THREE.Mesh(new THREE.BoxGeometry(Math.min(5, fw * 0.4), 3.4, 0.2), rollDoorMat), 0, 1.7, 0.1);
-  } else if (b.style === 'shop') {
+  } else if (b.style === 'shop' || b.style === 'tube') {
     add(new THREE.Mesh(new THREE.BoxGeometry(1.3, 2.3, 0.2), doorMat), -fw * 0.28, 1.15, 0.1);
     add(new THREE.Mesh(new THREE.BoxGeometry(Math.min(fw * 0.4, 5), 1.5, 0.12), darkGlass), fw * 0.14, 1.3, 0.06);
     const aw = Math.min(fw * 0.82, 9);
@@ -214,6 +215,7 @@ function buildBuilding(parent: THREE.Object3D, b: BuildingDef, rim: Inst[], unit
 
 // ------------------------------------------------------------------ main
 import { buildOutskirts } from './world/outskirts';
+import { buildLandmarks } from './world/landmarks';
 
 export function buildHub(scene: THREE.Scene): HubHandle {
   scene.fog = new THREE.Fog(FOG_COLOR, 140, 560);
@@ -291,7 +293,7 @@ export function buildHub(scene: THREE.Scene): HubHandle {
     const bw = b.rect.maxX - b.rect.minX;
     const bd = b.rect.maxZ - b.rect.minZ;
     flat(world, bw, bd, (b.rect.minX + b.rect.maxX) / 2, (b.rect.minZ + b.rect.maxZ) / 2, 0.035, flatMat(repeated(concreteTexture, bw / 4, bd / 4), 3));
-    if (b.kind === 'park' || b.kind === 'dogpark' || b.kind === 'houses') {
+    if (b.kind === 'park' || b.kind === 'dogpark') {
       const lw = b.lot.maxX - b.lot.minX;
       const ld = b.lot.maxZ - b.lot.minZ;
       flat(world, lw, ld, (b.lot.minX + b.lot.maxX) / 2, (b.lot.minZ + b.lot.maxZ) / 2, 0.042, flatMat(repeated(grassTexture, lw / 7, ld / 7), 4));
@@ -375,7 +377,7 @@ export function buildHub(scene: THREE.Scene): HubHandle {
   const rim: Inst[] = [];
   const units: Inst[] = [];
   const tanks: Inst[] = [];
-  for (const b of [...HUB_LAYOUT.buildings, ...WORLD_LAYOUT.buildings]) buildBuilding(world, b, rim, units, tanks);
+  for (const b of HUB_LAYOUT.buildings) buildBuilding(world, b, rim, units, tanks);
   const unit = new THREE.BoxGeometry(1, 1, 1);
   instanced(world, unit, new THREE.MeshStandardMaterial({ color: 0xd9d6cf, roughness: 0.9 }), rim);
   instanced(world, unit, new THREE.MeshStandardMaterial({ color: 0x9aa0a5, roughness: 0.7, metalness: 0.3 }), units);
@@ -393,6 +395,10 @@ export function buildHub(scene: THREE.Scene): HubHandle {
   instanced(world, car.glass, new THREE.MeshStandardMaterial({ color: 0x1b2733, roughness: 0.05, metalness: 0.6 }), pts(L.cars), false);
   instanced(world, car.wheels, vertexColorMaterial, pts(L.cars), false);
   instanced(world, car.lights, vertexColorMaterial, pts(L.cars), false);
+
+  const bk = bikeGeometries();
+  instanced(world, bk.body, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4, metalness: 0.4 }), pts(L.bikes, (p) => ({ color: paint[p.variant % paint.length] })));
+  instanced(world, bk.parts, vertexColorMaterial, pts(L.bikes), false);
 
   const lamp = lampGeometry();
   instanced(world, lamp.post, vertexColorMaterial, pts(L.lamps));
@@ -572,6 +578,7 @@ export function buildHub(scene: THREE.Scene): HubHandle {
   }
 
   // ---- everything outside the city: suburbs, forest, farmland, rivers, mountains
+  buildLandmarks(world);
   const outskirts = buildOutskirts({ world, scene, flat, flatMat, repeated });
 
   // ---- per-frame

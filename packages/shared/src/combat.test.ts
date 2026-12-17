@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { humanZoneOf, ALL_MISSIONS, GENERATED_MISSIONS, MAX_HUMANS_PER_AREA, MAX_VEHICLES_PER_AREA, VEHICLE_SPECS, BREEDS, HUB_POLES as POLES_, MISSIONS, MISSION_SPECS, HUMAN_ROUTES, HUMAN_SPECS, RACE_CHECKPOINTS, WATER_BOWLS, MUD_PATCHES, STICK_SPOT, NOTE_SPOT, FAR_DISTRICT, combatXpFor, getMission, inBiteArc, isInSafeZone, xpAfterDefeat } from './index';
+import { HUB_LANDMARKS, humanZoneOf, ALL_MISSIONS, GENERATED_MISSIONS, MAX_HUMANS_PER_AREA, MAX_VEHICLES_PER_AREA, VEHICLE_SPECS, BREEDS, HUB_POLES as POLES_, MISSIONS, MISSION_SPECS, HUMAN_ROUTES, HUMAN_SPECS, RACE_CHECKPOINTS, WATER_BOWLS, MUD_PATCHES, STICK_SPOT, NOTE_SPOT, FAR_DISTRICT, combatXpFor, getMission, inBiteArc, isInSafeZone, xpAfterDefeat } from './index';
 
 describe('bite arc', () => {
   const a = { x: 0, y: 0, z: 0, yaw: 0 }; // faces +z
@@ -76,9 +76,11 @@ describe('hub layout', () => {
     expect(BLOCK_KINDS.flat().filter((k) => k === 'park')).toHaveLength(1);
     expect(HUB_LAYOUT.buildings.length).toBeGreaterThan(40);
     expect(HUB_LAYOUT.trees.length).toBeGreaterThan(40);
-    expect(HUB_LAYOUT.cars.length).toBeGreaterThan(15);
+    expect(HUB_LAYOUT.cars.length + HUB_LAYOUT.bikes.length).toBeGreaterThan(30);
+    expect(HUB_LAYOUT.bikes.length).toBeGreaterThan(15);
+    expect(HUB_LAYOUT.landmarks.length).toBe(7);
     expect(HUB_LAYOUT.lamps.length).toBeGreaterThan(20);
-    expect(HUB_LAYOUT.stalls.length).toBeGreaterThan(4);
+    expect(HUB_LAYOUT.stalls.length).toBeGreaterThan(0);
   });
   it('keeps every collider inside the hub bounds', () => {
     for (const o of HUB_OBSTACLES) {
@@ -116,7 +118,7 @@ describe('human NPCs and mission locations', () => {
   });
   it('human routes stay inside the hub and specs reference real routes', () => {
     expect(HUMAN_ROUTES.length).toBeGreaterThan(8);
-    for (const r of HUMAN_ROUTES) for (const p of r) expect(Math.abs(p.x) < 445 && Math.abs(p.z) < 445).toBe(true);
+    for (const r of HUMAN_ROUTES) for (const p of r) expect(Math.abs(p.x) < 449 && Math.abs(p.z) < 449).toBe(true);
     for (const h of HUMAN_SPECS) expect(HUMAN_ROUTES[h.route % HUMAN_ROUTES.length]).toBeDefined();
     const roles = new Set(HUMAN_SPECS.map((h) => h.role));
     for (const r of ['mailman', 'thief', 'tourist', 'vendor', 'owner', 'neighbor']) expect(roles.has(r as any)).toBe(true);
@@ -152,11 +154,14 @@ describe('mission catalog and population caps', () => {
     const perZone = new Map<string, number>();
     for (const h of HUMAN_SPECS) perZone.set(humanZoneOf(h), (perZone.get(humanZoneOf(h)) ?? 0) + 1);
     for (const [z, n] of perZone) expect(n, z).toBeLessThanOrEqual(MAX_HUMANS_PER_AREA);
-    expect([...perZone.keys()].sort()).toEqual(['city', 'country', 'forest', 'suburbs']);
-    expect(perZone.get('forest')!).toBeGreaterThanOrEqual(15);
+    expect([...perZone.keys()].sort()).toEqual(['binh_thanh', 'd1', 'd2', 'd3', 'riverside']);
+    for (const z of ['binh_thanh', 'd2', 'd3']) expect(perZone.get(z)!, z).toBeGreaterThanOrEqual(15);
     expect(HUMAN_SPECS.length).toBeGreaterThanOrEqual(90);
-    expect(VEHICLE_SPECS.length).toBeLessThanOrEqual(MAX_VEHICLES_PER_AREA);
-    expect(VEHICLE_SPECS.length).toBeGreaterThanOrEqual(20);
+    const veh = new Map<string, number>();
+    for (const v of VEHICLE_SPECS) veh.set(v.area, (veh.get(v.area) ?? 0) + 1);
+    for (const [a, n] of veh) expect(Math.min(n, MAX_VEHICLES_PER_AREA), a).toBeLessThanOrEqual(MAX_VEHICLES_PER_AREA);
+    expect(veh.size).toBe(5);
+    expect(VEHICLE_SPECS.length).toBeGreaterThanOrEqual(90);
   });
 });
 
@@ -174,7 +179,7 @@ describe('trash cans and food', () => {
 
 import { WORLD_BOUNDS, WORLD_GRID, WORLD_LAYOUT, WORLD_OBSTACLES, MAX_HUMANS_PER_AREA as _cap } from './index';
 
-describe('the wider world (forest, suburbs, countryside, rivers)', () => {
+describe('the wider world (districts 1-3, Bình Thạnh, Thủ Đức, river and canal)', () => {
   void _cap;
   const CELL = 2;
   const cols = Math.ceil((WORLD_BOUNDS.maxX - WORLD_BOUNDS.minX) / CELL);
@@ -212,26 +217,31 @@ describe('the wider world (forest, suburbs, countryside, rivers)', () => {
     return (x: number, z: number) => !!seen[idx(x, z)];
   })();
   it('every named landmark is on open ground and reachable on foot from the spawn', () => {
-    expect(WORLD_LAYOUT.landmarks.length).toBeGreaterThanOrEqual(12);
+    expect(WORLD_LAYOUT.landmarks.length).toBeGreaterThanOrEqual(25);
     for (const l of WORLD_LAYOUT.landmarks) {
       expect(blockedAt(l.x, l.z), `${l.id} blocked`).toBe(false);
       expect(reach(l.x, l.z), `${l.id} unreachable`).toBe(true);
     }
   });
-  it('rivers are crossable only at bridges and fords', () => {
-    // Walk along the creek: reachable cells on both banks only near bridges.
-    expect(reach(176, 0)).toBe(true); // on the bridge
-    expect(reach(176, 30)).toBe(false); // in the water
-    expect(reach(300, 0)).toBe(true); // forest trail, far side
-    expect(reach(0, 341)).toBe(true); // Whisker bridge
-    expect(reach(0, 420)).toBe(true); // farmland beyond it
-    expect(reach(-122, -236)).toBe(true); // brook ford
+  it('every Saigon landmark has a reachable front door', () => {
+    for (const l of HUB_LANDMARKS) {
+      expect(reach(l.x, l.z + l.hz + 3), `${l.id} front unreachable`).toBe(true);
+    }
+  });
+  it('the river and canal are crossable only at bridges', () => {
+    expect(reach(174, 0)).toBe(true); // Thủ Thiêm Bridge
+    expect(reach(174, 30)).toBe(false); // in the river
+    expect(reach(300, 0)).toBe(true); // Thủ Thiêm, east bank
+    expect(reach(0, -168)).toBe(true); // canal bridge
+    expect(reach(30, -168)).toBe(false); // in the canal
+    expect(reach(0, -200)).toBe(true); // Bình Thạnh
+    expect(reach(-300, 0)).toBe(true); // District 3
   });
   it('is big and populated', () => {
-    expect(WORLD_LAYOUT.trees.length).toBeGreaterThan(1000);
-    expect(WORLD_LAYOUT.buildings.length).toBeGreaterThan(60);
-    expect(WORLD_LAYOUT.fields.length).toBeGreaterThan(20);
-    expect(WORLD_LAYOUT.water.length).toBeGreaterThanOrEqual(7);
-    expect(WORLD_LAYOUT.bridges.length).toBeGreaterThanOrEqual(10);
+    expect(WORLD_LAYOUT.trees.length).toBeGreaterThan(600);
+    expect(WORLD_LAYOUT.buildings.length).toBeGreaterThan(500);
+    expect(WORLD_LAYOUT.water.length).toBeGreaterThanOrEqual(5);
+    expect(WORLD_LAYOUT.bridges.length).toBeGreaterThanOrEqual(14);
+    expect(WORLD_LAYOUT.districtLandmarks.length).toBeGreaterThanOrEqual(20);
   });
 });

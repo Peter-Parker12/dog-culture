@@ -24,7 +24,7 @@ import { buildHub } from './hub';
 import { settings, changed, onSettingsChange } from './settings';
 import { initSettingsUi } from './settingsUi';
 import { initMissionBoard } from './missionBoard';
-import { createCarMesh } from './vehicleMesh';
+import { createBikeMesh, createCarMesh } from './vehicleMesh';
 import { drawMinimap, type MapDot, type MapPoint } from './minimap';
 
 // Production: same origin as the page (works behind HTTPS tunnels). Dev: local server.
@@ -336,7 +336,7 @@ function syncRemotes(state: any) {
     let r = remotes.get(id);
     if (!r || r.breedId !== dog.breedId) {
       if (r) scene.remove(r.view.group);
-      const view = dog.kind === 'vehicle' ? createCarMesh(Number(String(dog.name).replace('car', '')) || 0) : dog.kind === 'human' ? createHumanMesh(id, dog.temperament, dog.name) : createDogMesh(getBreed(dog.breedId), lookFor(dog));
+      const view = dog.kind === 'vehicle' ? (String(dog.name).startsWith('bike') ? createBikeMesh(Number(String(dog.name).replace('bike', '')) || 0) : createCarMesh(Number(String(dog.name).replace('car', '')) || 0)) : dog.kind === 'human' ? createHumanMesh(id, dog.temperament, dog.name) : createDogMesh(getBreed(dog.breedId), lookFor(dog));
       view.group.position.set(dog.x, dog.y, dog.z);
       scene.add(view.group);
       r = { role: dog.kind === 'human' ? dog.temperament : '', champion: !!dog.champion, name: dog.name, buf: [], view, target: new THREE.Vector3(), targetYaw: dog.yaw, breedId: dog.breedId, kind: dog.kind, anim: 'idle', status: 'alive' };
@@ -356,7 +356,7 @@ function syncRemotes(state: any) {
       remotes.delete(id);
     }
   }
-  statusEl.textContent = `${players} player${players === 1 ? '' : 's'} · ${npcs} NPC dogs · ${people} people · ${cars} cars in Doghouse Alley`;
+  statusEl.textContent = `${players} player${players === 1 ? '' : 's'} · ${npcs} NPC dogs · ${people} people · ${cars} vehicles in Sài Gòn`;
 }
 
 function dogPosition(id: string): THREE.Vector3 | null {

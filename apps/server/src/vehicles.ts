@@ -1,4 +1,4 @@
-import { VEHICLE_LIMIT, VEHICLE_SPECS, MAX_VEHICLES_PER_AREA, type VehicleSpec } from '@dog/shared';
+import { VEHICLE_SPECS, MAX_VEHICLES_PER_AREA, type VehicleSpec } from '@dog/shared';
 import { DogState } from '@dog/shared/schema';
 
 /** Moving traffic: cars loop along the outer roads and hurt dogs they hit (not inside the safe zone). */
@@ -19,12 +19,18 @@ export const VEHICLE_RADIUS = 1.3;
 let counter = 0;
 
 export function spawnVehicles(): VehicleActor[] {
-  return VEHICLE_SPECS.slice(0, MAX_VEHICLES_PER_AREA).map((spec) => {
+  const perArea = new Map<string, number>();
+  const specs = VEHICLE_SPECS.filter((s) => {
+    const n = perArea.get(s.area) ?? 0;
+    perArea.set(s.area, n + 1);
+    return n < MAX_VEHICLES_PER_AREA;
+  });
+  return specs.map((spec) => {
     const id = `veh-${++counter}`;
     const dog = new DogState();
     dog.id = id;
     dog.kind = 'vehicle';
-    dog.name = `car${spec.variant}`;
+    dog.name = `${spec.type}${spec.variant}`;
     dog.breedId = 'car';
     dog.hp = dog.maxHp = 1;
     const yaw = spec.axis === 'z' ? (spec.dir === 1 ? 0 : Math.PI) : spec.dir === 1 ? Math.PI / 2 : -Math.PI / 2;
@@ -51,7 +57,7 @@ function place(v: VehicleActor) {
 
 export function stepVehicle(v: VehicleActor, dt: number) {
   v.s += v.spec.dir * v.spec.speed * dt;
-  if (v.s > VEHICLE_LIMIT) v.s = -VEHICLE_LIMIT;
-  else if (v.s < -VEHICLE_LIMIT) v.s = VEHICLE_LIMIT;
+  if (v.s > v.spec.max) v.s = v.spec.min;
+  else if (v.s < v.spec.min) v.s = v.spec.max;
   place(v);
 }

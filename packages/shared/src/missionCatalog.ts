@@ -1,5 +1,5 @@
 import { BREEDS } from './breeds';
-import { HUB_LAYOUT, HUB_POLES } from './hubLayout';
+import { HUB_LAYOUT, HUB_LANDMARKS, HUB_POLES } from './hubLayout';
 import type { MissionDef, Objective } from './mission';
 import type { MissionSpec } from './missionSpecs';
 import { HUMAN_ROUTES, WATER_BOWLS, clearPoint, type Pt } from './missionWorld';
@@ -90,7 +90,21 @@ for (const p of blockPts) {
   );
 }
 
-// ---- 1b. Explore the world beyond the city: farms, forest, rivers (13)
+// ---- 1a. Saigon landmarks (6)
+for (const l of HUB_LANDMARKS) {
+  const p = { id: `lm_${l.id}`, x: l.x, z: l.z + l.hz + 3 };
+  const d = dist(p, { x: 0, z: 0 });
+  add(
+    `x_landmark_${l.id}`,
+    `Visit ${l.name}`,
+    'Explore',
+    20 + Math.round(d / 5),
+    { kind: 'visit', points: [p], ordered: false, radius: 4, text: `Find ${l.name} in District 1 (gold beacon in front of it).` },
+    O.visit(p.id),
+  );
+}
+
+// ---- 1b. Explore the other districts and the river (landmarks)
 for (const l of WORLD_LAYOUT.landmarks) {
   const d = dist(l, { x: 0, z: 0 });
   add(
@@ -100,6 +114,23 @@ for (const l of WORLD_LAYOUT.landmarks) {
     25 + Math.round(d / 4),
     { kind: 'visit', points: [{ id: l.id, x: l.x, z: l.z }], ordered: false, radius: 4.5, text: `Travel to ${l.name} (gold beacon). It is ${Math.round(d)} m from the plaza: follow the roads and cross the bridges.` },
     O.visit(l.id),
+  );
+}
+
+// ---- 1c. District tours: visit every landmark of a district (4)
+for (const [dId, label] of [['d3', 'District 3'], ['binh_thanh', 'Bình Thạnh'], ['d2', 'District 2 / Thủ Đức'], ['riverside', 'the Saigon Riverside']] as const) {
+  const pts = WORLD_LAYOUT.districtLandmarks
+    .filter((l) => l.district === dId)
+    .map((l) => WORLD_LAYOUT.landmarks.find((m) => m.id === l.id)!)
+    .slice(0, 5);
+  if (pts.length < 2) continue;
+  add(
+    `x_tour_${dId}`,
+    `Grand Tour of ${label}`,
+    'Explore',
+    60 + pts.length * 15,
+    { kind: 'visit', points: pts.map((p) => ({ id: `tour_${p.id}`, x: p.x, z: p.z })), ordered: false, radius: 4.5, text: `Visit all ${pts.length} stops of ${label}: ${pts.map((p) => p.name).join(', ')}.` },
+    O.visit(`tour_${dId}`),
   );
 }
 
@@ -141,13 +172,13 @@ const social: [string, 'interact' | 'bark', any, number, boolean, string][] = [
   ['Vendor Pester', 'bark', 'vendor', 2, false, 'Bark (Q) at the food vendor twice.'],
   ['Mailman Menace', 'bark', 'mailman', 1, false, 'Bark (Q) at the mailman once.'],
   ['Mailman Marathon', 'bark', 'mailman', 5, false, 'Bark (Q) at the mailman 5 times.'],
-  ['Campfire Buddies', 'interact', 'camper', 3, true, 'Greet 3 different campers at the Whistling Woods campsite (K).'],
-  ['Trail Friend', 'interact', 'trekker', 3, true, 'Greet 3 different trekkers out on the trails or roads (K).'],
-  ['Farm Visit', 'interact', 'farmer', 3, true, 'Greet 3 different farmers working their yards (K).'],
-  ['Spook the Campers', 'bark', 'camper', 2, true, 'Bark (Q) at 2 different campers.'],
-  ['Trekker Alarm', 'bark', 'trekker', 4, true, 'Bark (Q) at 4 different trekkers.'],
-  ['Scare the Scarecrows', 'bark', 'farmer', 2, true, 'Bark (Q) at 2 different farmers.'],
-  ['Country Mayor', 'interact', 'any', 15, true, 'Greet any 15 different people. Try the suburbs, forest and farms!'],
+  ['Monk Greeting', 'interact', 'monk', 2, true, 'Greet 2 different monks at a pagoda (K). Xá Lợi and Vĩnh Nghiêm are in District 3.'],
+  ['Student Chat', 'interact', 'student', 3, true, 'Greet 3 different students near the museums and towers (K).'],
+  ['Xe Ôm Friends', 'interact', 'driver', 3, true, 'Greet 3 different xe ôm (motorbike taxi) drivers (K).'],
+  ['Pagoda Echo', 'bark', 'monk', 2, true, 'Bark (Q) at 2 different monks. They have heard worse.'],
+  ['Student Startle', 'bark', 'student', 3, true, 'Bark (Q) at 3 different students.'],
+  ['Honk Back', 'bark', 'driver', 3, true, 'Bark (Q) at 3 different xe ôm drivers.'],
+  ['Saigon Mayor', 'interact', 'any', 15, true, 'Greet any 15 different people across the districts.'],
 ];
 social.forEach(([name, kind, who, n, distinct, text], i) => {
   const replies = kind === 'interact' ? ['"Aww, hello there!"', '"Who\'s a good dog?"', '"What a happy pup!"'] : ['"Woah, easy there!"', '"Okay, I see you!"', '"That was loud!"'];

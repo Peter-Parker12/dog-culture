@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { FOREST_RECT, SUBURB_RECT, WORLD_HALF, WORLD_LAYOUT, type Rect, type TreePoint } from '@dog/shared';
-import { grassTexture, gravelTexture, plainAsphalt, roadTexture } from './textures';
+import { ROAD_LINES, OUT_ROAD_W, WORLD_HALF, WORLD_LAYOUT, type BuildingDef, type Rect } from '@dog/shared';
+import { concreteTexture, cobbleTexture, facadeMaterial, grassTexture, gravelTexture, plainAsphalt, roadTexture, roofMaterial } from './textures';
 import { treeGeometry, vertexColorMaterial } from './props';
 
 /** Helpers owned by hub.ts, passed in to avoid an import cycle. */
@@ -58,33 +58,6 @@ const plankTexture = canvasTex(64, 64, (g, w, h) => {
     g.stroke();
   }
 });
-const forestFloor = canvasTex(256, 256, (g, w, h) => {
-  g.fillStyle = '#4c6b3a';
-  g.fillRect(0, 0, w, h);
-  for (let i = 0; i < 4000; i++) {
-    g.fillStyle = Math.random() < 0.5 ? `rgba(120,90,40,${Math.random() * 0.25})` : `rgba(20,50,20,${Math.random() * 0.3})`;
-    g.fillRect(Math.random() * w, Math.random() * h, 1 + Math.random() * 3, 1 + Math.random() * 3);
-  }
-});
-const CROPS = [
-  { base: '#d6b84f', row: '#b8962c' }, // wheat
-  { base: '#6fa83a', row: '#4c8a22' }, // corn
-  { base: '#7a5c3c', row: '#5d4329' }, // plowed
-  { base: '#8bbf5b', row: '#78ad49' }, // pasture
-].map((c, i) =>
-  canvasTex(128, 128, (g, w, h) => {
-    g.fillStyle = c.base;
-    g.fillRect(0, 0, w, h);
-    g.fillStyle = c.row;
-    const step = i === 3 ? 0 : 12;
-    if (step) for (let x = 0; x < w; x += step) g.fillRect(x, 0, 5, h);
-    for (let k = 0; k < 800; k++) {
-      g.fillStyle = Math.random() < 0.5 ? 'rgba(255,255,255,.06)' : 'rgba(0,0,0,.08)';
-      g.fillRect(Math.random() * w, Math.random() * h, 2, 2);
-    }
-  }),
-);
-
 /** Group instances into ~chunk-sized meshes so the renderer can cull and shadow-cull them. */
 function chunked(parent: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material, items: { x: number; z: number; s: number; rot?: number; y?: number; sy?: number }[], cell = 110, cast = true) {
   const groups = new Map<string, typeof items>();
@@ -108,23 +81,48 @@ function chunked(parent: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.M
   }
 }
 
-function pineGeometry(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const colored = (g: THREE.BufferGeometry, hex: string) => {
-    const c = new THREE.Color(hex);
-    const n = g.getAttribute('position').count;
-    g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(Array.from({ length: n }, () => [c.r, c.g, c.b]).flat()), 3));
-    return g.index ? g.toNonIndexed() : g;
-  };
-  const trunk = new THREE.CylinderGeometry(0.22, 0.32, 2.2, 7);
-  trunk.translate(0, 1.1, 0);
-  parts.push(colored(trunk, '#5a3d24'));
-  [[3.2, 2.6, 2.2], [2.5, 2.4, 4.0], [1.8, 2.2, 5.6], [1.1, 1.8, 7.0]].forEach(([r, h, y], i) => {
-    const cone = new THREE.ConeGeometry(r, h, 8);
-    cone.translate(0, y, 0);
-    parts.push(colored(cone, ['#2d5a34', '#336a3b', '#2a5330', '#3a7442'][i]));
-  });
-  return mergeGeometries(parts.map((p) => (p.index ? p.toNonIndexed() : p)))!;
+/** Every outskirt building as a few merged meshes. UVs are scaled so a facade tile stays ~6 m x 6.4 m. */
+function buildBlocks(parent: THREE.Object3D, list: BuildingDef[]) {
+  const sides = new Map<string, THREE.BufferGeometry[]>();
+  const tops: THREE.BufferGeometry[] = [];
+  const mats = new Map<string, THREE.Material>();
+  for (const b of list) {
+    const w = b.maxX - b.minX;
+    const d = b.maxZ - b.minZ;
+    const g = new THREE.BoxGeometry(w, b.height, d);
+    const uv = g.getAttribute('uv') as THREE.BufferAttribute;
+    for (let f = 0; f < 6; f++) {
+      const fw = f < 2 ? d : f >= 4 ? w : 1;
+      for (let i = 0; i < 4; i++) {
+        const v = f * 4 + i;
+        uv.setXY(v, uv.getX(v) * (fw / 6), uv.getY(v) * Math.max(1, b.floors / 2));
+      }
+    }
+    g.translate((b.minX + b.maxX) / 2, b.height / 2, (b.minZ + b.maxZ) / 2);
+    const idx = Array.from(g.getIndex()!.array as ArrayLike<number>);
+    const faceIdx = (f: number) => idx.slice(f * 6, f * 6 + 6);
+    const side = g.clone();
+    side.setIndex([...faceIdx(0), ...faceIdx(1), ...faceIdx(4), ...faceIdx(5)]);
+    const top = g.clone();
+    top.setIndex(faceIdx(2));
+    g.dispose();
+    const key = `${b.style}|${b.tint}`;
+    if (!mats.has(key)) mats.set(key, facadeMaterial(b.style, b.tint, 6, 2));
+    (sides.get(key) ?? sides.set(key, []).get(key)!).push(side);
+    tops.push(top);
+  }
+  for (const [key, geos] of sides) {
+    const mesh = new THREE.Mesh(mergeGeometries(geos, false)!, mats.get(key)!);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    parent.add(mesh);
+  }
+  if (tops.length) {
+    const roof = new THREE.Mesh(mergeGeometries(tops, false)!, roofMaterial);
+    roof.castShadow = true;
+    roof.receiveShadow = true;
+    parent.add(roof);
+  }
 }
 
 export interface OutskirtsHandle {
@@ -137,49 +135,38 @@ export function buildOutskirts(ctx: OutskirtsCtx): OutskirtsHandle {
   const mid = (r: Rect) => [(r.minX + r.maxX) / 2, (r.minZ + r.maxZ) / 2] as const;
   const wh = (r: Rect) => [r.maxX - r.minX, r.maxZ - r.minZ] as const;
 
-  // ---- ground zones
-  {
-    const [fx, fz] = mid(FOREST_RECT);
-    const [fw, fd] = wh(FOREST_RECT);
-    flat(world, fw, fd, fx, fz, 0.008, flatMat(repeated(forestFloor, fw / 14, fd / 14), 1));
-    const [sx, sz] = mid(SUBURB_RECT);
-    const [sw, sd] = wh(SUBURB_RECT);
-    flat(world, sw, sd, sx, sz, 0.009, flatMat(repeated(grassTexture, sw / 7, sd / 7), 1, 0xe2f2c8));
+  // ---- block floors: pavement in built-up cells, lawn in parks and gardens, tarmac at the port
+  const plazaMat = flatMat(cobbleTexture, 1, 0xcfc8b8);
+  for (const c of L.cells) {
+    const [cx, cz] = mid(c.rect);
+    const [w, d] = wh(c.rect);
+    if (c.kind === 'park' || c.kind === 'villa') flat(world, w, d, cx, cz, 0.009, flatMat(repeated(grassTexture, w / 7, d / 7), 1, c.kind === 'villa' ? 0xdfeec8 : 0xffffff));
+    else if (c.kind === 'port') flat(world, w, d, cx, cz, 0.009, flatMat(repeated(plainAsphalt, w / 8, d / 8), 1, 0xb0b0a8));
+    else if (c.kind === 'plaza') flat(world, w, d, cx, cz, 0.009, new THREE.MeshStandardMaterial({ map: repeated(cobbleTexture, w / 8, d / 8), roughness: 0.95 }));
+    else flat(world, w, d, cx, cz, 0.009, flatMat(repeated(concreteTexture, w / 4, d / 4), 1));
   }
-
-  // ---- fields
-  for (const f of L.fields) {
-    const [cx, cz] = mid(f.rect);
-    const [w, d] = wh(f.rect);
-    flat(world, w, d, cx, cz, 0.018, flatMat(repeated(CROPS[f.crop], w / 10, d / 10), 2));
-  }
+  void plazaMat;
 
   // ---- roads
-  const crossAsphalt = flatMat(repeated(plainAsphalt, 2, 2), 3);
   for (const r of L.roads) {
     const [cx, cz] = mid(r.rect);
     const [w, d] = wh(r.rect);
-    if (r.kind === 'dirt') {
-      flat(world, w, d, cx, cz, 0.014, flatMat(repeated(dirtTexture, w / 4, d / 4), 3));
-    } else {
-      const horizontal = w > d;
-      flat(world, w, d, cx, cz, 0.012, flatMat(repeated(roadTexture('street', horizontal), horizontal ? w / 16 : 1, horizontal ? 1 : d / 16), 2));
-    }
+    const horizontal = w > d;
+    flat(world, w, d, cx, cz, 0.012, flatMat(repeated(roadTexture('street', horizontal), horizontal ? w / 16 : 1, horizontal ? 1 : d / 16), 2));
   }
-  // asphalt crossings where suburb cross streets meet avenues
-  for (const a of L.roads.filter((r) => r.kind === 'asphalt' && r.rect.maxZ - r.rect.minZ > 100)) {
-    for (const c of L.roads.filter((r) => r.kind === 'asphalt' && r.rect.maxX - r.rect.minX > 100)) {
-      const x0 = a.rect.minX;
-      const x1 = a.rect.maxX;
-      flat(world, x1 - x0, c.rect.maxZ - c.rect.minZ, (x0 + x1) / 2, (c.rect.minZ + c.rect.maxZ) / 2, 0.016, crossAsphalt);
-    }
+  // junctions of the outer road grid (the city draws its own)
+  const crossAsphalt = flatMat(repeated(plainAsphalt, 2, 2), 3);
+  const CITY_LINES = [-75, 0, 75];
+  for (const x of ROAD_LINES) for (const z of ROAD_LINES) {
+    if (CITY_LINES.includes(x) && CITY_LINES.includes(z)) continue;
+    flat(world, OUT_ROAD_W, OUT_ROAD_W, x, z, 0.016, crossAsphalt);
   }
 
   // ---- water
   const waterMats: THREE.MeshStandardMaterial[] = [];
-  const mkWater = (rx: number, ry: number) => {
+  const mkWater = (rx: number, ry: number, color = 0xaadcf0) => {
     const t = repeated(waterTexture, rx, ry);
-    const m = new THREE.MeshStandardMaterial({ map: t, color: 0xaadcf0, transparent: true, opacity: 0.88, roughness: 0.12, metalness: 0.15, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 });
+    const m = new THREE.MeshStandardMaterial({ map: t, color, transparent: true, opacity: 0.88, roughness: 0.12, metalness: 0.15, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 });
     waterMats.push(m);
     return m;
   };
@@ -189,7 +176,7 @@ export function buildOutskirts(ctx: OutskirtsCtx): OutskirtsHandle {
       const [cx, cz] = mid(r);
       const [ww, dd] = wh(r);
       flat(world, ww + 3, dd + 3, cx, cz, 0.02, bankMat);
-      flat(world, ww, dd, cx, cz, 0.026, mkWater(ww / 8, dd / 8));
+      flat(world, ww, dd, cx, cz, 0.026, mkWater(ww / 8, dd / 8, w.kind === 'river' || w.kind === 'brook' ? 0xc9b184 : 0xaadcf0)); // the Saigon River runs muddy
     }
     if (w.circle) {
       const bank = new THREE.Mesh(new THREE.CircleGeometry(w.circle.r + 2.2, 48), bankMat);
@@ -203,129 +190,39 @@ export function buildOutskirts(ctx: OutskirtsCtx): OutskirtsHandle {
     }
   }
 
-  // ---- bridges
-  const deckMat = new THREE.MeshStandardMaterial({ map: plankTexture, roughness: 0.9 });
-  const railMat = new THREE.MeshStandardMaterial({ color: 0x6b4a2e, roughness: 0.9 });
+  // ---- bridges (concrete and asphalt, with railings)
+  const railMat = new THREE.MeshStandardMaterial({ color: 0xb9b6ae, roughness: 0.9 });
   for (const b of L.bridges) {
     const [cx, cz] = mid(b.rect);
     const [w, d] = wh(b.rect);
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(w, 0.1, d), [deckMat, deckMat, new THREE.MeshStandardMaterial({ map: repeated(plankTexture, b.axis === 'x' ? d / 2 : w / 2, 3), roughness: 0.9 }), deckMat, deckMat, deckMat]);
+    const alongX = b.axis === 'x';
+    const asphalt = flatMat(repeated(roadTexture('street', alongX), alongX ? w / 16 : 1, alongX ? 1 : d / 16), 5);
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(w, 0.1, d), [railMat, railMat, asphalt, railMat, railMat, railMat]);
     deck.position.set(cx, 0.0, cz);
     deck.receiveShadow = true;
     world.add(deck);
-    // low rails along both long sides (visual only; water on either side already keeps dogs on the deck)
-    const alongX = b.axis === 'x';
     for (const side of [-1, 1]) {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(alongX ? w : 0.14, 0.12, alongX ? 0.14 : d), railMat);
-      rail.position.set(alongX ? cx : cx + side * (w / 2 - 0.1), 0.85, alongX ? cz + side * (d / 2 - 0.1) : cz);
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(alongX ? w : 0.25, 0.9, alongX ? 0.25 : d), railMat);
+      rail.position.set(alongX ? cx : cx + side * (w / 2 - 0.12), 0.5, alongX ? cz + side * (d / 2 - 0.12) : cz);
       rail.castShadow = true;
       world.add(rail);
-      const n = Math.floor((alongX ? w : d) / 3) + 1;
-      for (let i = 0; i < n; i++) {
-        const t = n === 1 ? 0 : i / (n - 1) - 0.5;
-        const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.95, 0.16), railMat);
-        post.position.set(alongX ? cx + t * (w - 0.3) : cx + side * (w / 2 - 0.1), 0.45, alongX ? cz + side * (d / 2 - 0.1) : cz + t * (d - 0.3));
-        post.castShadow = true;
-        world.add(post);
-      }
     }
   }
 
+  // ---- merged buildings: one mesh per facade material, plus one roof mesh
+  buildBlocks(world, L.buildings);
+
   // ---- trees (chunked so they cull and shadow-cull)
-  const pine = pineGeometry();
-  const forest: TreePoint[] = L.trees.filter((t) => t.x > FOREST_RECT.minX && t.variant < 2);
-  const leafy: TreePoint[] = L.trees.filter((t) => !(t.x > FOREST_RECT.minX && t.variant < 2));
-  chunked(world, pine, vertexColorMaterial, forest.map((t) => ({ x: t.x, z: t.z, s: t.s * 1.05 })));
   for (const v of [0, 1, 2]) {
-    chunked(world, treeGeometry(v), vertexColorMaterial, leafy.filter((t) => t.variant === v).map((t) => ({ x: t.x, z: t.z, s: t.s })));
+    chunked(world, treeGeometry(v), vertexColorMaterial, L.trees.filter((t) => t.variant === v).map((t) => ({ x: t.x, z: t.z, s: t.s })));
   }
   chunked(world, treeGeometry(0), vertexColorMaterial, L.borderTrees.map((t) => ({ x: t.x, z: t.z, s: t.s * 1.3 })), 150, false);
-
-  // ---- rocks
-  const rockGeo = new THREE.IcosahedronGeometry(0.9, 0);
-  chunked(world, rockGeo, new THREE.MeshStandardMaterial({ color: 0x8a8d90, roughness: 1, flatShading: true }), L.rocks.map((r) => ({ x: r.x, z: r.z, s: r.s, y: 0.35 * r.s, sy: r.s * 0.7 })));
-
-  // ---- farm props
-  const silo = L.silos.map((s) => {
-    const g = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(s.r, s.r, s.h, 16), new THREE.MeshStandardMaterial({ color: 0xc9ccd0, roughness: 0.5, metalness: 0.3 }));
-    body.position.y = s.h / 2;
-    const dome = new THREE.Mesh(new THREE.SphereGeometry(s.r, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x9a9fa5, roughness: 0.5, metalness: 0.4 }));
-    dome.position.y = s.h;
-    body.castShadow = dome.castShadow = true;
-    g.add(body, dome);
-    g.position.set(s.x, 0, s.z);
-    world.add(g);
-    return g;
-  });
-  void silo;
-  const baleGeo = new THREE.CylinderGeometry(0.9, 0.9, 1.6, 14);
-  baleGeo.rotateZ(Math.PI / 2);
-  chunked(world, baleGeo, new THREE.MeshStandardMaterial({ color: 0xd6b95a, roughness: 1 }), L.haybales.map((h) => ({ x: h.x, z: h.z, s: 1, y: 0.9, rot: h.rot })), 200);
-
-  // windmill
-  const mill = new THREE.Group();
-  const tower = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 3.2, 16, 12), new THREE.MeshStandardMaterial({ color: 0xe6dcc2, roughness: 0.9 }));
-  tower.position.y = 8;
-  const cap = new THREE.Mesh(new THREE.ConeGeometry(2.4, 3, 12), new THREE.MeshStandardMaterial({ color: 0x8a3b2e, roughness: 0.9 }));
-  cap.position.y = 17.5;
-  tower.castShadow = cap.castShadow = true;
-  const blades = new THREE.Group();
-  for (let i = 0; i < 4; i++) {
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(1.1, 8.5, 0.12), new THREE.MeshStandardMaterial({ color: 0xf2eee2, roughness: 0.8 }));
-    blade.position.y = 4.4;
-    const arm = new THREE.Group();
-    arm.rotation.z = (i / 4) * Math.PI * 2;
-    arm.add(blade);
-    blades.add(arm);
-  }
-  blades.position.set(0, 15.2, 3.0);
-  mill.add(tower, cap, blades);
-  mill.position.set(L.windmill.x, 0, L.windmill.z);
-  world.add(mill);
-
-  // ---- campsite
-  const camp = L.campsite;
-  const logGeo = new THREE.CylinderGeometry(0.32, 0.32, 2.0, 8);
-  logGeo.rotateZ(Math.PI / 2);
-  chunked(world, logGeo, new THREE.MeshStandardMaterial({ color: 0x6b4a2e, roughness: 1 }), L.logs.map((l) => ({ x: l.x, z: l.z, s: 1, y: 0.35, rot: l.rot })), 400);
-  const tentGeo = new THREE.ConeGeometry(2.6, 2.3, 4);
-  tentGeo.rotateY(Math.PI / 4);
-  tentGeo.translate(0, 1.15, 0);
-  L.tents.forEach((t, i) => {
-    const m = new THREE.Mesh(tentGeo, new THREE.MeshStandardMaterial({ color: i % 2 ? 0xd6572f : 0x2f7fd6, roughness: 0.9 }));
-    m.position.set(t.x, 0, t.z);
-    m.rotation.y = t.rot;
-    m.castShadow = true;
-    world.add(m);
-  });
-  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.45, 1.1, 8), new THREE.MeshBasicMaterial({ color: 0xffa23a }));
-  flame.position.set(camp.x, 0.6, camp.z);
-  const stones = new THREE.Mesh(new THREE.TorusGeometry(0.8, 0.22, 6, 12), new THREE.MeshStandardMaterial({ color: 0x777b7e, roughness: 1 }));
-  stones.rotation.x = Math.PI / 2;
-  stones.position.set(camp.x, 0.2, camp.z);
-  const fireLight = new THREE.PointLight(0xff9a3c, 8, 16, 1.6);
-  fireLight.position.set(camp.x, 1.2, camp.z);
-  world.add(flame, stones, fireLight);
-
-  // ---- distant mountains (beyond the world edge)
-  const mtn: { x: number; z: number; s: number; sy: number }[] = [];
-  for (let i = 0; i < 34; i++) {
-    const a = (i / 34) * Math.PI * 2 + (i % 3) * 0.05;
-    const r = 760 + (i % 4) * 60;
-    mtn.push({ x: Math.cos(a) * r, z: Math.sin(a) * r, s: 130 + ((i * 53) % 90), sy: 1.4 + ((i * 29) % 10) / 6 });
-  }
-  const mtnGeo = new THREE.ConeGeometry(1, 1, 7);
-  mtnGeo.translate(0, 0.5, 0);
-  chunked(scene, mtnGeo, new THREE.MeshBasicMaterial({ color: 0x8fa5b8, fog: false }), mtn.map((m) => ({ x: m.x, z: m.z, s: m.s, sy: m.s * m.sy })), 2000, false);
   void WORLD_HALF;
+  void gravelTexture;
 
   return {
     update(_dt, time) {
       for (const m of waterMats) if (m.map) m.map.offset.set(time * 0.012, time * 0.02);
-      blades.rotation.z = time * 0.6;
-      fireLight.intensity = 7 + Math.sin(time * 13) * 1.4 + Math.sin(time * 7.3) * 0.8;
-      flame.scale.y = 1 + Math.sin(time * 11) * 0.2;
     },
   };
 }

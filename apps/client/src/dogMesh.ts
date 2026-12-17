@@ -169,9 +169,9 @@ const ROLE_STYLE: Record<string, { shirt: number; pants: number; hat?: number; l
   vendor: { shirt: 0xf4f1e8, pants: 0x3b3b3b, hat: 0xd9302c, label: '#ffe58a' },
   owner: { shirt: 0x3f9e52, pants: 0x4a4a62, label: '#9be8a6' },
   neighbor: { shirt: 0x8a8a8a, pants: 0x4a5568, label: '#ffffff' },
-  camper: { shirt: 0xe8731f, pants: 0x4b5a3a, hat: 0xc2410c, label: '#ffbf7a' },
-  trekker: { shirt: 0x1f8a8a, pants: 0x3a3f4a, hat: 0x145c5c, label: '#7fe3e3' },
-  farmer: { shirt: 0x3d5f9a, pants: 0x5b4a2f, hat: 0xd9b95c, label: '#e6d28a' },
+  monk: { shirt: 0xe39a1a, pants: 0xc7781a, label: '#ffd27a' },
+  student: { shirt: 0xf2f2ee, pants: 0x2f3e66, label: '#a9c4ff' },
+  driver: { shirt: 0x2f9e5a, pants: 0x3a3f4a, hat: 0x1b6b3a, label: '#8be8ac' },
 };
 const SKIN = [0xf1c8a0, 0xd9a273, 0xa8744a, 0x7a4e2d];
 

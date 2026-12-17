@@ -83,6 +83,23 @@ export function carGeometries() {
   return { body, glass, wheels, lights };
 }
 
+/** A scooter/motorbike (~1.8 m long) facing +z. body is tinted per instance, the rest is vertex-coloured. */
+export function bikeGeometries() {
+  const body = merge([
+    part(box(0.34, 0.3, 0.9), '#ffffff', [0, 0.58, -0.1]),
+    part(box(0.3, 0.5, 0.2), '#ffffff', [0, 0.82, 0.62], [0.3, 0, 0]),
+  ]);
+  const parts = merge([
+    part(cyl(0.3, 0.3, 0.12, 12), '#15171a', [0, 0.3, 0.7], [0, 0, Math.PI / 2]),
+    part(cyl(0.3, 0.3, 0.12, 12), '#15171a', [0, 0.3, -0.75], [0, 0, Math.PI / 2]),
+    part(box(0.3, 0.1, 0.7), '#22252a', [0, 0.78, -0.3]),
+    part(box(0.7, 0.05, 0.05), '#2d3238', [0, 1.1, 0.7]),
+    part(box(0.2, 0.14, 0.06), '#fff2c0', [0, 0.95, 0.8]),
+    part(box(0.18, 0.1, 0.06), '#b3262e', [0, 0.72, -0.62]),
+  ]);
+  return { body, parts };
+}
+
 export function benchGeometry(): THREE.BufferGeometry {
   const wood = '#8b5a2b';
   const metal = '#2d3238';

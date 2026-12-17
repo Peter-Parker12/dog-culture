@@ -130,7 +130,7 @@ export interface OutskirtsHandle {
 }
 
 /** Roads of one class as one merged ribbon mesh: u across the carriageway, v along it (one texture tile per 16 m). */
-function ribbons(roads: Road[], yOf: (i: number) => number): THREE.BufferGeometry | null {
+function ribbons(roads: Road[], yOf: (i: number) => number, grow = 0, tile = 0): THREE.BufferGeometry | null {
   const pos: number[] = [];
   const uv: number[] = [];
   const idx: number[] = [];
@@ -143,7 +143,7 @@ function ribbons(roads: Road[], yOf: (i: number) => number): THREE.BufferGeometr
     }
     if (pts.length < 2) return;
     const y = yOf(ri);
-    const hw = r.w / 2;
+    const hw = r.w / 2 + grow;
     const base = pos.length / 3;
     for (let i = 0; i < pts.length; i++) {
       // Mitre-free normal: average of the neighbouring segment directions.
@@ -157,7 +157,8 @@ function ribbons(roads: Road[], yOf: (i: number) => number): THREE.BufferGeometr
       const nx = -dz * hw;
       const nz = dx * hw;
       pos.push(pts[i].x + nx, y, pts[i].z + nz, pts[i].x - nx, y, pts[i].z - nz);
-      uv.push(0, pts[i].d / 16, 1, pts[i].d / 16);
+      if (tile) uv.push(0, pts[i].d / tile, (hw * 2) / tile, pts[i].d / tile);
+      else uv.push(0, pts[i].d / 16, 1, pts[i].d / 16);
     }
     for (let i = 0; i + 1 < pts.length; i++) {
       const k = base + i * 2;
@@ -182,16 +183,27 @@ export function buildCityGround(ctx: OutskirtsCtx): OutskirtsHandle {
   const d = MAP_BOUNDS.maxZ - MAP_BOUNDS.minZ + 80;
   {
     const t = ctx.repeated(concreteTexture, w / 4, d / 4);
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({ map: t, roughness: 1, color: 0xcfcabd }));
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({ map: t, roughness: 1, color: 0xa89f8c }));
     m.rotation.x = -Math.PI / 2;
     m.position.set((MAP_BOUNDS.minX + MAP_BOUNDS.maxX) / 2, -0.03, (MAP_BOUNDS.minZ + MAP_BOUNDS.maxZ) / 2);
     m.receiveShadow = true;
     world.add(m);
   }
 
+  // pavements: a light paved strip along both sides of every street (the asphalt is drawn on top of it)
+  {
+    const side = flatMat(concreteTexture, 1, 0xe6e1d6);
+    const g = ribbons(ROADS.filter((r) => !r.bridge && r.cls !== 'pedestrian'), () => 0.006, 2.4, 3);
+    if (g) {
+      const mesh = new THREE.Mesh(g, side);
+      mesh.receiveShadow = true;
+      world.add(mesh);
+    }
+  }
+
   // streets: merged ribbons per class; bigger roads sit a hair higher so crossings do not z-fight
-  const classes: { match: (r: Road) => boolean; mat: THREE.Material; y: number }[] = [
-    { match: (r) => r.cls === 'pedestrian' || r.cls === 'living_street', mat: flatMat(cobbleTexture, 5, 0xd9d2c0), y: 0.014 },
+  const classes: { match: (r: Road) => boolean; mat: THREE.Material; y: number; tile?: number }[] = [
+    { match: (r) => r.cls === 'pedestrian' || r.cls === 'living_street', mat: flatMat(cobbleTexture, 5, 0xe8dcc0), y: 0.04, tile: 4 },
     { match: (r) => r.cls === 'residential' || r.cls === 'tertiary_link', mat: flatMat(plainAsphalt, 2), y: 0.016 },
     { match: (r) => r.cls === 'tertiary', mat: flatMat(roadTexture('street', false), 2), y: 0.02 },
     { match: (r) => r.cls === 'secondary' || r.cls === 'secondary_link', mat: flatMat(roadTexture('street', false), 3), y: 0.024 },
@@ -200,7 +212,7 @@ export function buildCityGround(ctx: OutskirtsCtx): OutskirtsHandle {
   ];
   for (const c of classes) {
     const list = ROADS.filter(c.match);
-    const g = ribbons(list, (i) => c.y + (i % 5) * 0.0006);
+    const g = ribbons(list, (i) => c.y + (i % 5) * 0.0006, 0, c.tile ?? 0);
     if (!g) continue;
     const mesh = new THREE.Mesh(g, c.mat);
     mesh.receiveShadow = true;

@@ -26,8 +26,9 @@ export interface Road {
   p: number[];
 }
 export const ROADS: Road[] = (raw.roads as { c: string; w: number; n: string; b: number; o: number; p: number[] }[]).map((r) => ({
-  cls: r.c,
-  w: r.w,
+  // Nguyen Hue is the pedestrian walking street: wide, no traffic.
+  cls: r.n === 'Nguyễn Huệ' && !r.c.endsWith('_link') ? 'pedestrian' : r.c,
+  w: r.n === 'Nguyễn Huệ' && !r.c.endsWith('_link') ? 22 : r.w,
   name: r.n,
   bridge: !!r.b,
   oneway: !!r.o,

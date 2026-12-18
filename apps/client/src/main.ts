@@ -92,12 +92,15 @@ const floaters: Floater[] = [];
 function renderMissionPanel() {
   const el = $('mission');
   if (!mission.id) {
-    el.innerHTML = '<b>No mission</b><small>Press <b style="display:inline">M</b> to pick one.</small>';
+    el.innerHTML = mission.auto
+      ? '<b>Next mission coming up...</b><small>Missions start on their own. <b style="display:inline">M</b> picks one yourself.</small>'
+      : '<b>No mission</b><small>Press <b style="display:inline">M</b> to pick one.</small>';
     return;
   }
   const bar = mission.target > 0 ? `${mission.progress}/${mission.target}` : '';
   const verb = mission.carrying ? ' (carrying!)' : '';
-  el.innerHTML = `<b>${mission.name}</b>${bar}${verb}<span id="mtimer"></span><br /><small>${mission.text}</small>`;
+  const tag = mission.breed ? `<span class="breedtag">${mission.breed} special</span> ` : '';
+  el.innerHTML = `${tag}<b>${mission.name}</b>${bar}${verb}<span id="mtimer"></span><br /><small>${mission.text}</small><br /><small class="skip">N: skip this mission</small>`;
 }
 function updateMissionTimer() {
   const t = document.getElementById('mtimer');
@@ -136,7 +139,7 @@ document.getElementById('gear')!.addEventListener('click', () => {
 });
 const board = initMissionBoard(
   (id) => room?.send(C2S.missionAccept, { missionId: id }),
-  () => room?.send(C2S.missionAbandon),
+  () => room?.send(C2S.missionSkip),
   () => {},
 );
 const overlayOpen = () => settingsUi.isOpen() || board.isOpen();
@@ -144,7 +147,7 @@ function toggleBoard() {
   if (board.isOpen()) return board.close();
   if (settingsUi.isOpen()) return;
   keys.clear();
-  board.open(mission.id, completedMissions);
+  board.open(mission.id, completedMissions, myBreedId);
 }
 const fpsEl = document.getElementById('fps')!;
 const helpEl = document.getElementById('help');
@@ -169,6 +172,7 @@ addEventListener('keydown', (e) => {
     return;
   }
   if (e.code === 'KeyM' && !e.repeat) return toggleBoard();
+  if (e.code === 'KeyN' && !e.repeat && !overlayOpen()) return void room?.send(C2S.missionSkip);
   if (overlayOpen()) return;
   keys.add(e.code);
   if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
@@ -427,12 +431,14 @@ function wireEvents(r: Room) {
       role: m.role ?? null,
       carrying: !!m.carrying,
       endsAt: m.endsAt ?? 0,
+      breed: m.breed ?? null,
+      auto: !!m.auto,
     };
     renderMissionPanel();
   });
   r.onMessage(S2C.missionComplete, (m: { missionId: string; xp: number }) => {
     banner('Mission complete!');
-    toast(`Mission complete: +${m.xp} XP. Press M for the next one.`, 'good');
+    toast(`Mission complete: +${m.xp} XP. The next mission starts shortly (N skips).`, 'good');
   });
   r.onMessage(S2C.missionLog, (m: { completed: string[] }) => {
     completedMissions = new Set(m.completed);
@@ -505,8 +511,10 @@ interface MissionView {
   role: string | null;
   carrying: boolean;
   endsAt: number;
+  breed: string | null;
+  auto: boolean;
 }
-let mission: MissionView = { id: null, name: '', text: '', progress: 0, target: 0, points: [], role: null, carrying: false, endsAt: 0 };
+let mission: MissionView = { id: null, name: '', text: '', progress: 0, target: 0, points: [], role: null, carrying: false, endsAt: 0, breed: null, auto: false };
 let completedMissions = new Set<string>();
 let markedPoles = new Set<string>();
 let currentZone = '';

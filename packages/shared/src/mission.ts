@@ -27,6 +27,8 @@ export interface MissionDef {
   mode: 'solo' | 'coop' | 'competitive';
   maxPlayers: number;
   xp: number;
+  /** Breed-special mission: only offered to (and startable by) dogs of this breed. Absent = universal. */
+  breed?: string;
   bones: number;
   timeLimitSec?: number;
   suggestedTerritory?: string;

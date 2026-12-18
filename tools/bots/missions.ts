@@ -180,6 +180,21 @@ check('unimplemented mission is refused', updates.at(-1)?.missionId === 'x_fit_1
 room.send('mission_abandon');
 await sleep(300);
 check('abandon clears the mission', updates.at(-1)?.missionId === null);
+// ---- missions run automatically; skipping starts the next one at once
+const before = updates.length;
+await sleep(4500);
+const auto = updates.at(-1);
+check('a new mission starts by itself', !!auto?.missionId && updates.length > before, auto?.missionId);
+room.send('mission_skip');
+await sleep(400);
+const skipped = updates.at(-1);
+check('skip swaps in a different mission', !!skipped?.missionId && skipped.missionId !== auto.missionId, skipped?.missionId);
+room.send('mission_accept', { missionId: 'b_pug_1' });
+await sleep(300);
+check('another breed\'s special is refused', updates.at(-1)?.missionId === skipped.missionId);
+room.send('mission_accept', { missionId: 'b_mutt_1' });
+await sleep(300);
+check('own breed special can be started', updates.at(-1)?.missionId === 'b_mutt_1' && updates.at(-1).breed === 'Mutt');
 await room.leave();
 console.log(failed ? 'MISSIONS CHECK FAILED' : 'MISSIONS OK');
 process.exit(failed ? 1 : 0);

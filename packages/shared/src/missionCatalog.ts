@@ -11,7 +11,7 @@ import { WORLD_LAYOUT } from './outskirts';
  * 100+ extra missions generated from templates (deterministic, so server and client agree).
  * Every mission differs in target, place, count, role or time limit. Hand-written ones live in missions.json.
  */
-export type MissionCategory = 'Explore' | 'Races' | 'Social' | 'Tailing' | 'Deliveries' | 'Combat' | 'Fitness' | 'Hydrants' | 'Nature' | 'Classic';
+export type MissionCategory = 'Explore' | 'Races' | 'Social' | 'Tailing' | 'Deliveries' | 'Combat' | 'Fitness' | 'Hydrants' | 'Nature' | 'Classic' | 'Breed';
 
 export interface CatalogEntry {
   def: MissionDef;
@@ -54,6 +54,7 @@ function add(
   spec: MissionSpec,
   objective: Objective,
   timeLimitSec?: number,
+  breed?: string,
 ) {
   const difficulty = xp >= 90 ? 'hard' : xp >= 45 ? 'medium' : 'easy';
   entries.push({
@@ -67,6 +68,7 @@ function add(
       mode: 'solo',
       maxPlayers: 1,
       xp,
+      breed,
       bones: Math.round(xp / 2),
       timeLimitSec,
       implemented: true,
@@ -380,6 +382,66 @@ for (let i = 0; i < 2; i++) {
     { kind: 'visit', points: [{ id: `wx_${i}`, x: bowl.x, z: bowl.z }], ordered: false, radius: 3, text: `Get to the water bowl on the ${i === 0 ? 'east' : 'west'} side of the plaza (marker) for a drink.` },
     O.visit(`w${i}`),
   );
+}
+
+// ---- 10. Breed specials: three per breed, only offered to that breed (everything above is universal)
+{
+  const tier = (id: string) => BREEDS.find((b) => b.id === id)!.tier;
+  const lm = HUB_LANDMARKS;
+  const lmPts = (...ids: string[]) =>
+    ids.map((id) => lm.find((l) => l.id === id)!).filter(Boolean).map((l) => ({ id: `bl_${l.id}`, name: l.name, ...clearPoint(frontOf(l).x, frontOf(l).z, 1.2) }));
+  const dash = (a: number, b: number, c: number) => [a, b, c].map((i) => blockPts[i % blockPts.length]);
+  type Mk = (id: string) => { spec: MissionSpec; obj: Objective; limit?: number };
+  const interact = (who: any, n: number, text: string): Mk => (id) => ({ spec: { kind: 'interact', who, target: n, distinct: true, text, replies: ['"Aww, hello there!"', '"What a lovely dog!"', '"You are so well behaved!"'] }, obj: O.talk(id, n) });
+  const bark = (who: any, n: number, text: string): Mk => (id) => ({ spec: { kind: 'bark', who, target: n, distinct: true, text, replies: ['"Woah, easy there!"', '"Okay, I see you!"', '"That was loud!"'] }, obj: O.bark(id, n) });
+  const friend = (who: any, n: number, text: string): Mk => (id) => ({ spec: { kind: 'befriend', who, target: n, text }, obj: O.talk(id, n) });
+  const counter = (metric: 'travel' | 'sprint' | 'jumps' | 'bites', n: number, text: string): Mk => (id) => ({ spec: { kind: 'counter', metric, target: n, text }, obj: O.count(id) });
+  const fight = (n: number, filter: any, text: string): Mk => (id) => ({ spec: { kind: 'defeat', target: n, filter, text }, obj: O.defeat(id) });
+  const champion: Mk = (id) => ({ spec: { kind: 'defeat_champion', text: 'Defeat Captain Crumb, the hub Champion (counts as 2 Dominance wins).' }, obj: O.defeat(id) });
+  const tailer = (who: any, min: number, max: number, sec: number, text: string): Mk => (id) => ({ spec: { kind: 'tail', who, min, max, target: sec, text }, obj: O.tail(id) });
+  const pee = (n: number, text: string): Mk => (id) => ({ spec: { kind: 'pee', target: n, text }, obj: O.pee(id, n) });
+  const tour = (pts: { id: string; x: number; z: number; name?: string }[], ordered: boolean, text: string, limit?: number): Mk => (id) => ({
+    spec: { kind: 'visit', points: pts.map((p) => ({ id: p.id, x: p.x, z: p.z })), ordered, radius: 4, text },
+    obj: ordered ? O.race(id) : O.visit(id),
+    limit,
+  });
+  const run = (a: number, b: number, c: number, limit: number): Mk => {
+    const [pa, pb, pc] = dash(a, b, c);
+    return tour([pa, pb, pc], true, `Reach ${pa.name}, then ${pb.name}, then ${pc.name} within ${limit} s. Sprint with Shift!`, limit);
+  };
+  const fetchTo = (k: number, item: string, role: any): Mk => (id) => {
+    const a = blockPts[k % blockPts.length];
+    return { spec: { kind: 'fetch', item: { id: `bitem_${id}`, x: a.x, z: a.z }, deliver: { role }, radius: 2, text: `Grab the ${item.toLowerCase()} at ${a.name}, then find the ${role} and deliver it (highlighted on the map).` }, obj: O.fetch(id) };
+  };
+  const SPECIALS: Record<string, [string, Mk][]> = {
+    mutt: [['Scrappy Beginnings', friend('any', 2, 'Befriend 2 people (K x3 each). Every legend starts on the street.')], ['Street Smarts', counter('travel', 400, 'Travel 400 m. A mutt learns the city by walking it.')], ['Mark Your Corner', pee(3, 'Mark any 3 red hydrants (E). Make the block yours.')]],
+    pug: [['Puppy Eyes', interact('vendor', 2, 'Beg (K) at 2 different food vendors. Use the face.')], ['Photogenic Pug', interact('tourist', 3, 'Pose for 3 different tourists (K).')], ['Snore Patrol', counter('travel', 300, 'Waddle 300 m. Short legs, big heart.')]],
+    corgi: [['Zoomies Practice', counter('sprint', 200, 'Sprint 200 m (hold Shift). Short legs, fast feet.')], ['Corgi Dash', run(2, 7, 12, 150)], ['Herd the Tourists', bark('tourist', 3, 'Bark (Q) at 3 different tourists to herd them along.')]],
+    dachshund: [['Low Rider', counter('travel', 350, 'Travel 350 m, nose to the ground.')], ['Sausage Hunt', interact('vendor', 1, 'Find a food vendor and press K. You smell sausage.')], ['Squeaky Toy Recovery', fetchTo(4, 'Squeaky Ball', 'neighbor')]],
+    beagle: [['Follow Your Nose', tour(lmPts('ben_thanh', 'post_office', 'cathedral'), false, 'Sniff out Bến Thành Market, the Post Office and the Cathedral (any order).')], ['Scent Tracker', tailer('tourist', 5, 20, 30, 'Keep a tourist 5-20 m away for 30 s. Just follow the scent.')], ['Treat Detective', fetchTo(6, 'Sandwich', 'vendor')]],
+    shiba_inu: [['Shiba Scream', bark('any', 5, 'Bark (Q) at 5 different people. Make them hear you.')], ['Proud Pup', fight(1, { size: 'small' }, 'Defeat 1 small NPC dog. Prove you are the proud one.')], ['Aloof Patrol', counter('travel', 600, 'Travel 600 m. You do not need anyone.')]],
+    poodle: [['Trick Master', interact('tourist', 3, 'Show off for 3 different tourists (K).')], ['Show Dog Circuit', tour(lmPts('opera', 'city_hall', 'palace'), true, 'Strut to the Opera House, City Hall and Independence Palace in order.')], ['Best in Show', friend('any', 3, 'Befriend 3 admirers (K x3 each).')]],
+    cocker_spaniel: [['Gentle Greeter', interact('any', 6, 'Greet 6 different people (K) with floppy ears.')], ['Flush Them Out', tour(lmPts('ben_thanh', 'bitexco'), false, 'Check Bến Thành and Bitexco Tower for hidden treats.')], ['Ear Flap Sprint', counter('sprint', 150, 'Sprint 150 m with ears flying.')]],
+    bulldog: [['Stubborn Stance', fight(1, { temperament: 'territorial' }, 'Defeat 1 territorial NPC dog. Do not budge.')], ['Wall of Wrinkles', counter('bites', 20, 'Bite 20 times (J).')], ['Bulldog Block Walk', counter('travel', 800, 'Travel 800 m at a steady, stubborn pace.')]],
+    border_collie: [['Round Them Up', bark('neighbor', 5, 'Bark (Q) at 5 different neighbors to herd them.')], ['Pasture Circuit', run(0, 4, 8, 170)], ['Smartest in the Class', interact('student', 3, 'Greet 3 different students (K).')]],
+    labrador: [['Fetch Pro', fetchTo(8, 'Frisbee', 'owner')], ['Letter Retriever', fetchTo(9, 'Letter', 'mailman')], ['Everybody’s Friend', friend('any', 4, 'Befriend 4 people (K x3 each).')]],
+    golden_retriever: [['Loyal Friend', friend('any', 5, 'Befriend 5 people (K x3 each).')], ['Park Buddy', interact('neighbor', 6, 'Greet 6 different neighbors (K). Be the park favorite.')], ['Good Boy Delivery', fetchTo(10, 'Parcel', 'neighbor')]],
+    siberian_husky: [['Howl at the Moon', bark('any', 7, 'Bark (Q) at 7 different people. Awoooo!')], ['Sled Dog', counter('sprint', 400, 'Sprint 400 m (hold Shift).')], ['Snow Run', run(1, 6, 11, 140)]],
+    boxer: [['Combo Practice', counter('bites', 25, 'Bite 25 times (J). Keep your guard up.')], ['Sparring Partner', fight(1, { size: 'medium' }, 'Defeat 1 medium NPC dog in a sparring bout.')], ['Ring Rounds', fight(2, {}, 'Defeat any 2 NPC dogs.')]],
+    doberman: [['Shadow Stalker', tailer('thief', 8, 25, 50, 'Keep the Suspicious Stranger 8-25 m away for 50 s. Stay unseen.')], ['Night Watch', tailer('mailman', 6, 22, 40, 'Shadow the mailman for 40 s without being noticed.')], ['Guard the Plaza', tour(lmPts('ben_thanh', 'opera', 'cathedral', 'palace'), true, 'Patrol Bến Thành, the Opera House, the Cathedral and the Palace in order.')]],
+    german_shepherd: [['K9 Patrol', counter('travel', 1200, 'Travel 1.2 km on patrol.')], ['Catch the Thief', tailer('thief', 6, 20, 60, 'Keep the Suspicious Stranger 6-20 m away for 60 s.')], ['Takedown', fight(1, { temperament: 'aggressive' }, 'Defeat 1 aggressive NPC dog.')]],
+    rottweiler: [['Heavy Hitter', fight(1, { size: 'large' }, 'Defeat 1 large NPC dog with a heavy bite.')], ['Bone Cruncher', counter('bites', 30, 'Bite 30 times (J).')], ['Fearless', fight(2, { temperament: 'territorial' }, 'Defeat 2 territorial NPC dogs.')]],
+    akita: [['Loyal Guardian', friend('any', 3, 'Befriend 3 people (K x3 each). Loyalty is earned.')], ['Guardian Stance', fight(3, {}, 'Defeat any 3 NPC dogs.')], ['Honor Walk', counter('travel', 1500, 'Travel 1.5 km with dignity.')]],
+    great_dane: [['Gentle Giant', friend('any', 6, 'Befriend 6 people (K x3 each).')], ['Titan Stomp', fight(2, { size: 'large' }, 'Defeat 2 large NPC dogs.')], ['Giant Strides', counter('travel', 2000, 'Travel 2 km. Those legs are long.')]],
+    alpha_wolfdog: [['Lead the Pack', champion], ['Pack Run', counter('sprint', 800, 'Sprint 800 m (hold Shift).')], ['Alpha Presence', friend('any', 10, 'Befriend 10 people (K x3 each). A pack needs members.')]],
+  };
+  for (const [breedId, list] of Object.entries(SPECIALS)) {
+    const t = tier(breedId);
+    list.forEach(([name, mk], i) => {
+      const { spec, obj, limit } = mk(`br_${breedId}_${i}`);
+      add(`b_${breedId}_${i + 1}`, name, 'Breed', 25 + t * 6 + i * 14, spec, obj, limit, breedId);
+    });
+  }
 }
 
 export const GENERATED_MISSIONS: MissionDef[] = entries.map((e) => e.def);

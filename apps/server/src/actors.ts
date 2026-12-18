@@ -39,6 +39,10 @@ export interface PlayerActor extends Actor {
   mission: MissionRun | null;
   /** Mission ids this player has completed (this session). */
   completed: Set<string>;
+  /** Missions skipped this round (not offered again until the pool runs dry). */
+  skipped: Set<string>;
+  /** When to auto-start the next mission (ms epoch), or 0. */
+  nextMissionAt: number;
   /** Talks (K) so far per person; a person becomes a friend after FRIEND_TALKS. */
   talks: Map<string, number>;
   friends: Set<string>;

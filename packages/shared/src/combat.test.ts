@@ -163,6 +163,14 @@ describe('mission catalog and population caps', () => {
       if (s.kind === 'pee') expect(s.target).toBeLessThanOrEqual(POLES_.length);
     }
   });
+  it('every breed has 3 special missions; everything else is universal', () => {
+    for (const b of BREEDS) {
+      const own = ALL_MISSIONS.filter((m) => m.breed === b.id);
+      expect(own.length, b.id).toBe(3);
+      for (const m of own) expect(MISSION_SPECS[m.id], m.id).toBeDefined();
+    }
+    expect(ALL_MISSIONS.filter((m) => !m.breed).length).toBeGreaterThan(100);
+  });
   it('respects the population caps', () => {
     const perZone = new Map<string, number>();
     for (const h of HUMAN_SPECS) perZone.set(humanZoneOf(h), (perZone.get(humanZoneOf(h)) ?? 0) + 1);

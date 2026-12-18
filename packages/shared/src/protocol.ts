@@ -36,6 +36,8 @@ export const C2S = {
   duelResponse: 'duel_response',
   missionAccept: 'mission_accept',
   missionAbandon: 'mission_abandon',
+  /** Skip the current mission: the server immediately starts the next one. */
+  missionSkip: 'mission_skip',
   transferRequest: 'transfer_request',
 } as const;
 

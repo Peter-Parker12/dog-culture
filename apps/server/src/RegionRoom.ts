@@ -12,6 +12,7 @@ import {
   WORLD_OBSTACLES,
   HUB_CHAMPION,
   getMission,
+  ALL_MISSIONS,
   HUB_LAYOUT,
   FOOD_HEAL_FRAC,
   FOOD_REACH_M,
@@ -131,6 +132,9 @@ export class RegionRoom extends Room<RegionState> {
       if (!p || !this.allowMessage(p)) return;
       const id = typeof msg?.missionId === 'string' ? msg.missionId : '';
       if (!canStart(id)) return this.notice(p, 'That mission is not available yet.');
+      const wanted = getMission(id).breed;
+      if (wanted && wanted !== p.progress.breedId) return this.notice(p, `Only a ${getBreed(wanted).name} can take that mission.`);
+      p.nextMissionAt = 0;
       p.mission = newRun(id);
       this.sendMissionUpdate(p);
       this.notice(p, `Mission started: ${getMission(id).name}`);
@@ -139,8 +143,16 @@ export class RegionRoom extends Room<RegionState> {
       const p = this.players.get(client.sessionId);
       if (!p || !this.allowMessage(p) || !p.mission) return;
       p.mission = null;
+      p.nextMissionAt = Date.now() + 3500;
       this.sendMissionUpdate(p);
-      this.notice(p, 'Mission abandoned.');
+      this.notice(p, 'Mission abandoned. A new one starts shortly.');
+    });
+    this.onMessage(C2S.missionSkip, (client) => {
+      const p = this.players.get(client.sessionId);
+      if (!p || !this.allowMessage(p)) return;
+      if (p.mission) p.skipped.add(p.mission.missionId);
+      p.mission = null;
+      this.startNextMission(p, 'Skipped.');
     });
 
     if (process.env.DOG_VEHICLES !== '0') {
@@ -207,6 +219,8 @@ export class RegionRoom extends Room<RegionState> {
       peeReadyAt: 0,
       mission: newRun(),
       completed: new Set(),
+      skipped: new Set(),
+      nextMissionAt: 0,
     };
     this.players.set(client.sessionId, player);
     this.syncDog(player);
@@ -483,13 +497,14 @@ export class RegionRoom extends Room<RegionState> {
   private sendMissionUpdate(p: PlayerActor) {
     const m = p.mission;
     if (!m) {
-      p.client.send(S2C.missionUpdate, { missionId: null, progress: 0, target: 0, marked: [], points: [], role: null });
+      p.client.send(S2C.missionUpdate, { missionId: null, auto: p.nextMissionAt > 0, progress: 0, target: 0, marked: [], points: [], role: null });
       return;
     }
     const def = getMission(m.missionId);
     p.client.send(S2C.missionUpdate, {
       missionId: m.missionId,
       name: def.name,
+      breed: def.breed ? getBreed(def.breed).name : null,
       text: m.spec.text,
       progress: m.spec.kind === 'tail' ? Math.floor(m.progress) : m.progress,
       target: m.target,
@@ -499,6 +514,43 @@ export class RegionRoom extends Room<RegionState> {
       carrying: m.carrying,
       endsAt: m.spec.timeLimitSec ? m.startedAt + m.spec.timeLimitSec * 1000 : 0,
     });
+  }
+
+  /**
+   * Missions run automatically: whenever a player has none, the next one is chosen for them. Half the time it is one of
+   * their breed's specials (if any are left), otherwise a universal one, always among the easier ones not done yet.
+   */
+  private pickMission(p: PlayerActor): string | null {
+    const breed = p.progress.breedId;
+    const open = (m: { id: string; breed?: string; implemented: boolean }) =>
+      m.implemented && canStart(m.id) && (!m.breed || m.breed === breed) && m.id !== 'mark_territory';
+    for (let pass = 0; pass < 3; pass++) {
+      if (pass === 1) p.skipped.clear();
+      if (pass === 2) p.completed.clear();
+      const pool = ALL_MISSIONS.filter((m) => open(m) && !p.completed.has(m.id) && !p.skipped.has(m.id));
+      if (!pool.length) continue;
+      const special = pool.filter((m) => m.breed);
+      const universal = pool.filter((m) => !m.breed);
+      const src = special.length && (!universal.length || Math.random() < 0.5) ? special : universal;
+      const easy = [...src].sort((a, b) => a.xp - b.xp).slice(0, 8);
+      return easy[Math.floor(Math.random() * easy.length)].id;
+    }
+    return null;
+  }
+
+  private startNextMission(p: PlayerActor, prefix = '') {
+    const id = this.pickMission(p);
+    p.nextMissionAt = 0;
+    if (!id) {
+      p.mission = null;
+      this.sendMissionUpdate(p);
+      return;
+    }
+    p.mission = newRun(id);
+    this.sendMissionUpdate(p);
+    this.sendMissionLog(p);
+    const def = getMission(id);
+    this.notice(p, `${prefix} ${def.breed ? `${getBreed(def.breed).name} special` : 'New mission'}: ${def.name}`.trim());
   }
 
   private sendMissionLog(p: PlayerActor) {
@@ -519,8 +571,9 @@ export class RegionRoom extends Room<RegionState> {
       p.client.send(S2C.say, { humanId: ev.say.humanId ?? null, text: ev.say.text });
     }
     if (ev.failed) {
-      this.notice(p, ev.failed);
+      this.notice(p, `${ev.failed} A new mission starts shortly.`);
       p.mission = null;
+      p.nextMissionAt = Date.now() + 3500;
       this.sendMissionUpdate(p);
       return;
     }
@@ -531,6 +584,7 @@ export class RegionRoom extends Room<RegionState> {
       this.applyProgress(p, addXp(p.progress, ev.complete.xp));
       p.completed.add(m.missionId);
       p.mission = null;
+      p.nextMissionAt = Date.now() + 3500;
       this.sendMissionUpdate(p);
       this.sendMissionLog(p);
       return;
@@ -722,6 +776,7 @@ export class RegionRoom extends Room<RegionState> {
     }
     // Mission ticks (visits, tailing, fetching, time limits)
     for (const p of playerList) {
+      if (!p.mission && p.nextMissionAt && now >= p.nextMissionAt) this.startNextMission(p);
       if (!p.mission || p.dog.status === 'downed') continue;
       const ev = tickMission(p.mission, p.move.x, p.move.z, humanList, now, dt);
       if (ev.changed || ev.say || ev.complete || ev.failed) this.applyMissionEvent(p, ev);

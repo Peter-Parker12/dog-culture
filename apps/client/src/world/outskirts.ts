@@ -84,8 +84,9 @@ function chunked(parent: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.M
 /** Every outskirt building as a few merged meshes. UVs are scaled so a facade tile stays ~6 m x 6.4 m. */
 export function buildBlocks(parent: THREE.Object3D, list: BuildingDef[]) {
   const sides = new Map<string, THREE.BufferGeometry[]>();
-  const tops: THREE.BufferGeometry[] = [];
+  const tops = new Map<string, THREE.BufferGeometry[]>();
   const mats = new Map<string, THREE.Material>();
+  const CELL = 320; // chunks, so that the renderer can cull and shadow-cull them
   for (const b of list) {
     const w = b.hw * 2;
     const d = b.hd * 2;
@@ -107,19 +108,21 @@ export function buildBlocks(parent: THREE.Object3D, list: BuildingDef[]) {
     const top = g.clone();
     top.setIndex(faceIdx(2));
     g.dispose();
-    const key = `${b.style}|${b.tint}`;
-    if (!mats.has(key)) mats.set(key, facadeMaterial(b.style, b.tint, 6, 2));
+    const cell = `${Math.floor(b.cx / CELL)},${Math.floor(b.cz / CELL)}`;
+    const mk = `${b.style}|${b.tint}`;
+    const key = `${mk}|${cell}`;
+    if (!mats.has(mk)) mats.set(mk, facadeMaterial(b.style, b.tint, 6, 2));
     (sides.get(key) ?? sides.set(key, []).get(key)!).push(side);
-    tops.push(top);
+    (tops.get(cell) ?? tops.set(cell, []).get(cell)!).push(top);
   }
   for (const [key, geos] of sides) {
-    const mesh = new THREE.Mesh(mergeGeometries(geos, false)!, mats.get(key)!);
+    const mesh = new THREE.Mesh(mergeGeometries(geos, false)!, mats.get(key.slice(0, key.lastIndexOf('|')))!);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     parent.add(mesh);
   }
-  if (tops.length) {
-    const roof = new THREE.Mesh(mergeGeometries(tops, false)!, roofMaterial);
+  for (const list of tops.values()) {
+    const roof = new THREE.Mesh(mergeGeometries(list, false)!, roofMaterial);
     roof.castShadow = true;
     roof.receiveShadow = true;
     parent.add(roof);
@@ -175,34 +178,23 @@ function ribbons(roads: Road[], yOf: (i: number) => number, grow = 0, tile = 0):
   return g;
 }
 
-/** Ground, streets, parks and water of real Ho Chi Minh City (OpenStreetMap). */
+/** Streets, pavements, buildings and trees; the ground, river, parks and landmarks come from the model. */
 export function buildCityGround(ctx: OutskirtsCtx): OutskirtsHandle {
-  const { world, flatMat } = ctx;
-
-  // paved ground under everything
-  const w = MAP_BOUNDS.maxX - MAP_BOUNDS.minX + 80;
-  const d = MAP_BOUNDS.maxZ - MAP_BOUNDS.minZ + 80;
-  {
-    const t = ctx.repeated(concreteTexture, w / 4, d / 4);
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({ map: t, roughness: 1, color: 0xc4bcaa }));
-    m.rotation.x = -Math.PI / 2;
-    m.position.set((MAP_BOUNDS.minX + MAP_BOUNDS.maxX) / 2, -0.03, (MAP_BOUNDS.minZ + MAP_BOUNDS.maxZ) / 2);
-    m.receiveShadow = true;
-    world.add(m);
-  }
+  const { world } = ctx;
+  const flatMat = ctx.flatMat;
 
   // pavements: a light paved strip along both sides of every street (the asphalt is drawn on top of it)
   {
-    const side = flatMat(concreteTexture, 1, 0xe6e1d6);
     const g = ribbons(ROADS.filter((r) => !r.bridge && r.cls !== 'pedestrian'), () => 0.006, 2.4, 3);
     if (g) {
-      const mesh = new THREE.Mesh(g, side);
+      const mesh = new THREE.Mesh(g, flatMat(concreteTexture, 1, 0xe6e1d6));
       mesh.receiveShadow = true;
       world.add(mesh);
     }
   }
 
-  // streets: merged ribbons per class; bigger roads sit a hair higher so crossings do not z-fight
+  // streets (OpenStreetMap, fitted onto the model): merged ribbons per class; bigger roads sit a hair higher so
+  // crossings do not z-fight, and bridges ride above the model's flattened bridge decks
   const classes: { match: (r: Road) => boolean; mat: THREE.Material; y: number; tile?: number }[] = [
     { match: (r) => r.cls === 'pedestrian' || r.cls === 'living_street', mat: flatMat(cobbleTexture, 5, 0xe8dcc0), y: 0.04, tile: 4 },
     { match: (r) => r.cls === 'residential' || r.cls === 'tertiary_link', mat: flatMat(plainAsphalt, 2), y: 0.016 },
@@ -213,66 +205,14 @@ export function buildCityGround(ctx: OutskirtsCtx): OutskirtsHandle {
   ];
   for (const c of classes) {
     const list = ROADS.filter(c.match);
-    const g = ribbons(list, (i) => c.y + (i % 5) * 0.0006, 0, c.tile ?? 0);
+    const g = ribbons(list, (i) => c.y + (list[i].bridge ? 0.09 : 0) + (i % 5) * 0.0006, 0, c.tile ?? 0);
     if (!g) continue;
     const mesh = new THREE.Mesh(g, c.mat);
     mesh.receiveShadow = true;
     world.add(mesh);
   }
 
-  // parks
-  {
-    const grass = flatMat(grassTexture, 1, 0xdfeec8);
-    grass.side = THREE.DoubleSide;
-    const geos: THREE.BufferGeometry[] = [];
-    for (const p of PARKS) {
-      const pts: THREE.Vector2[] = [];
-      for (let i = 0; i + 1 < p.p.length; i += 2) pts.push(new THREE.Vector2(p.p[i], -p.p[i + 1]));
-      if (pts.length < 3) continue;
-      try {
-        const g = new THREE.ShapeGeometry(new THREE.Shape(pts));
-        const uv = g.getAttribute('uv') as THREE.BufferAttribute;
-        const pos = g.getAttribute('position') as THREE.BufferAttribute;
-        for (let i = 0; i < uv.count; i++) uv.setXY(i, pos.getX(i) / 7, pos.getY(i) / 7);
-        g.rotateX(-Math.PI / 2);
-        g.translate(0, 0.008, 0);
-        geos.push(g);
-      } catch {
-        /* degenerate polygon: skip */
-      }
-    }
-    if (geos.length) {
-      const mesh = new THREE.Mesh(mergeGeometries(geos, false)!, grass);
-      mesh.receiveShadow = true;
-      world.add(mesh);
-    }
-  }
-
-  // water (the Saigon River and the canals); bridges are gaps in it, so the roads show through
-  const waterMats: THREE.MeshStandardMaterial[] = [];
-  {
-    const t = ctx.repeated(waterTexture, 1, 1);
-    const m = new THREE.MeshStandardMaterial({ map: t, color: 0xc9b184, transparent: true, opacity: 0.9, roughness: 0.12, metalness: 0.15 });
-    waterMats.push(m);
-    const geos = WATER_RECTS.map((r) => {
-      const g = new THREE.PlaneGeometry(r.maxX - r.minX, r.maxZ - r.minZ);
-      const uv = g.getAttribute('uv') as THREE.BufferAttribute;
-      const pos = g.getAttribute('position') as THREE.BufferAttribute;
-      const cx = (r.minX + r.maxX) / 2;
-      const cz = (r.minZ + r.maxZ) / 2;
-      for (let i = 0; i < uv.count; i++) uv.setXY(i, (pos.getX(i) + cx) / 8, (-pos.getY(i) + cz) / 8);
-      g.rotateX(-Math.PI / 2);
-      g.translate(cx, 0.01, cz);
-      return g;
-    });
-    if (geos.length) {
-      const mesh = new THREE.Mesh(mergeGeometries(geos, false)!, m);
-      mesh.receiveShadow = true;
-      world.add(mesh);
-    }
-  }
-
-  // buildings: merged facade meshes
+  // buildings: the model's buildings, turned to run along the streets (merged facade meshes)
   buildBlocks(world, HUB_LAYOUT.buildings);
 
   // trees (chunked so they cull and shadow-cull)
@@ -281,9 +221,5 @@ export function buildCityGround(ctx: OutskirtsCtx): OutskirtsHandle {
   }
   void gravelTexture;
 
-  return {
-    update(_dt, time) {
-      for (const m of waterMats) if (m.map) m.map.offset.set(time * 0.012, time * 0.02);
-    },
-  };
+  return { update() {} };
 }

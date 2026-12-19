@@ -1,6 +1,7 @@
 import { sampleAlong } from './city';
 import { ROADS, districtAt, inMap, type DistrictId, type Road } from './geo';
 import { HUB_LAYOUT, HUB_LANDMARKS, FOUNTAIN } from './hubLayout';
+import { frontOf } from './layoutTypes';
 import type { AABB } from './movement';
 import { WORLD_LAYOUT } from './outskirts';
 
@@ -95,15 +96,15 @@ export function pavementSpot(x: number, z: number, rMin: number, rMax: number, r
 }
 const dist2 = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
 
-/** Pavement walk along one side of a street, cut to the longest stretch inside one district. */
-function walkAlong(r: Road, side: 1 | -1): { zone: DistrictId; pts: { x: number; z: number }[] } | null {
+/** Pavement walks along one side of a street, cut into stretches of one district (at most 26 points, ~230 m, each). */
+function walkChunks(r: Road, side: 1 | -1): { zone: DistrictId; pts: { x: number; z: number }[] }[] {
   const off = r.w / 2 + 1.5;
   const samples = sampleAlong(r.p, 9).map((s) => ({ x: s.x - s.dz * side * off, z: s.z + s.dx * side * off }));
-  let best: { zone: DistrictId; pts: { x: number; z: number }[] } | null = null;
+  const out: { zone: DistrictId; pts: { x: number; z: number }[] }[] = [];
   let cur: { x: number; z: number }[] = [];
   let curZone: DistrictId | null = null;
   const flush = () => {
-    if (curZone && cur.length >= 6 && (!best || cur.length > best.pts.length)) best = { zone: curZone, pts: cur };
+    if (curZone) for (let i = 0; i < cur.length; i += 26) if (cur.length - i >= 6) out.push({ zone: curZone, pts: cur.slice(i, i + 26) });
     cur = [];
   };
   for (const q of samples) {
@@ -115,9 +116,7 @@ function walkAlong(r: Road, side: 1 | -1): { zone: DistrictId; pts: { x: number;
     if (d) cur.push(q);
   }
   flush();
-  const b = best as { zone: DistrictId; pts: { x: number; z: number }[] } | null;
-  if (!b) return null;
-  return { zone: b.zone, pts: b.pts.slice(0, 26) };
+  return out;
 }
 
 const loopOf = (pts: { x: number; z: number }[]) => [...pts, ...pts.slice(1, -1).reverse()];
@@ -138,12 +137,16 @@ const rectLoop = (x0: number, x1: number, z0: number, z1: number) => [{ x: x0, z
   const cands: Record<string, { pts: { x: number; z: number }[]; mid: { x: number; z: number } }[]> = {};
   for (const r of ROADS) {
     if (r.bridge || r.w < 7 || r.cls === 'trunk' || r.cls === 'trunk_link') continue;
-    const w = walkAlong(r, rnd() < 0.5 ? 1 : -1);
-    if (!w) continue;
-    (cands[w.zone] ??= []).push({ pts: w.pts, mid: w.pts[Math.floor(w.pts.length / 2)] });
+    const first: 1 | -1 = rnd() < 0.5 ? 1 : -1;
+    const second: 1 | -1 = first === 1 ? -1 : 1;
+    // Every stretch of every street, both sides, is a place passers-by can be spawned on.
+    for (const side of [first, second]) {
+      for (const c of walkChunks(r, side)) {
+        WALK_PATHS.push(c.pts);
+        if (side === first) (cands[c.zone] ??= []).push({ pts: c.pts, mid: c.pts[Math.floor(c.pts.length / 2)] });
+      }
+    }
   }
-  // Every pavement walk, indexed by vertex: the server spawns passers-by on these around each player.
-  for (const zone of Object.keys(cands)) for (const c of cands[zone]) WALK_PATHS.push(c.pts);
   WALK_PATHS.forEach((pts, pi) => pts.forEach((q, vi) => {
     const k = walkKey(q.x, q.z);
     (WALK_CELLS.get(k) ?? WALK_CELLS.set(k, []).get(k)!).push(pi * 256 + vi);
@@ -184,12 +187,13 @@ const rectLoop = (x0: number, x1: number, z0: number, z1: number) => [{ x: x0, z
   }
 
   // Landmark crowds: monks round the pagodas, tourists at museums, markets and churches, students and drivers about.
-  for (const l of WORLD_LAYOUT.districtLandmarks) {
+  const crowdPlaces = [...HUB_LANDMARKS.map((l) => ({ ...l, district: districtAt(l.x, l.z) })), ...WORLD_LAYOUT.districtLandmarks];
+  for (const l of crowdPlaces) {
     const who: HumanRole[] =
       l.kind === 'pagoda' || l.kind === 'temple' ? ['monk', 'monk', 'tourist'] :
-      l.kind === 'museum' || l.kind === 'church' || l.kind === 'monument' ? ['tourist', 'student', 'tourist'] :
+      l.kind === 'museum' || l.kind === 'church' || l.kind === 'monument' || l.kind === 'cathedral' || l.kind === 'palace' || l.kind === 'opera' || l.kind === 'cityhall' || l.kind === 'colonial' ? ['tourist', 'student', 'tourist'] :
       l.kind === 'market' ? ['vendor', 'tourist', 'driver'] :
-      l.kind === 'wharf' || l.kind === 'gate' ? ['tourist', 'driver'] : [];
+      l.kind === 'wharf' || l.kind === 'gate' || l.kind === 'tower' ? ['tourist', 'driver'] : [];
     if (!who.length) continue;
     const ex = Math.abs(Math.cos(l.rot)) * l.hx + Math.abs(Math.sin(l.rot)) * l.hz;
     const ez = Math.abs(Math.sin(l.rot)) * l.hx + Math.abs(Math.cos(l.rot)) * l.hz;
@@ -211,8 +215,8 @@ export const MUD_PATCHES: Pt[] = [ringPoint('mud1', 45, 40, 2)];
 export const STICK_SPOT: Pt = pt('stick', 10, 7, 1.5);
 export const NOTE_SPOT: Pt = pt('note', -10, 8, 1.5);
 export const FAR_DISTRICT: Pt = (() => {
-  const l = WORLD_LAYOUT.landmarks.find((q) => q.id === 'bui_vien');
-  return l ? pt('far_district', l.x, l.z, 1.5) : pt('far_district', 112, 112, 1.5);
+  const l = WORLD_LAYOUT.landmarks.find((q) => q.id === 'landmark81');
+  return l ? pt('far_district', frontOf(l).x, frontOf(l).z, 1.5) : pt('far_district', 112, 112, 1.5);
 })();
 void FOUNTAIN;
 

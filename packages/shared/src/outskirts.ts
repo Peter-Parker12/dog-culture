@@ -47,7 +47,7 @@ export interface OutskirtsLayout {
 }
 
 const hubIds = new Set(HUB_LANDMARKS.map((l) => l.id));
-const others = CITY.landmarks.filter((l) => !hubIds.has(l.id));
+const others = CITY.landmarks.filter((l) => !hubIds.has(l.id) && l.id !== 'nguyen_hue' && !l.id.endsWith('_bridge'));
 export const WORLD_LAYOUT: OutskirtsLayout = {
   districtLandmarks: others
     .filter((l) => l.kind !== 'none')

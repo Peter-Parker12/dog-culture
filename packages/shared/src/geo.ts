@@ -2,16 +2,18 @@ import raw from './data/hcm.json';
 import type { Bounds } from './movement';
 
 /**
- * Real Ho Chi Minh City geometry (OpenStreetMap, ODbL; see tools/mapgen/build_hcm.py), 1 game metre = 4.6 real metres.
- * Everything here is translated so that (0, 0) is the spawn point on the Nguyen Hue walking street.
+ * The city model's geometry (HCM_Map_Full.glb, read by tools/mapgen/build_glb.py), 1 game metre = 1 model metre.
+ * Everything here is translated so that (0, 0) is the spawn point (the square in front of Notre-Dame).
  */
 export const MAP_ATTRIBUTION: string = raw.attribution;
 
-type RawLandmark = { id: string; name: string; kind: string; x: number; z: number; hx: number; hz: number; h: number; tint: number };
+type RawLandmark = { id: string; name: string; kind: string; x: number; z: number; hx: number; hz: number; h: number; tint: number; rot?: number; turn?: number; node?: string };
 const rawLandmarks = raw.landmarks as RawLandmark[];
 const spawnLm = rawLandmarks.find((l) => l.id === 'nguyen_hue')!;
 const OX = spawnLm.x;
 const OZ = spawnLm.z;
+/** Where the game's (0, 0) lies in the city model's own coordinates (the model is placed at -MODEL_ORIGIN). */
+export const MODEL_ORIGIN = { x: OX, z: OZ };
 
 const shift = (a: number[]): number[] => a.map((v, i) => Math.round((v - (i % 2 === 0 ? OX : OZ)) * 10) / 10);
 
@@ -26,9 +28,8 @@ export interface Road {
   p: number[];
 }
 export const ROADS: Road[] = (raw.roads as { c: string; w: number; n: string; b: number; o: number; p: number[] }[]).map((r) => ({
-  // Nguyen Hue is the pedestrian walking street: wide, no traffic.
-  cls: r.n === 'Nguyễn Huệ' && !r.c.endsWith('_link') ? 'pedestrian' : r.c,
-  w: r.n === 'Nguyễn Huệ' && !r.c.endsWith('_link') ? 22 : r.w,
+  cls: r.c,
+  w: r.w,
   name: r.n,
   bridge: !!r.b,
   oneway: !!r.o,
@@ -55,6 +56,12 @@ export interface GeoLandmark {
   hz: number;
   height: number;
   tint: number;
+  /** Yaw of the footprint's local x axis (0 for places without a building). */
+  rot: number;
+  /** How far the model's own mesh of this landmark is turned (radians, about its centre) to face its street. */
+  turn: number;
+  /** Name of the landmark's node in the city model. */
+  node?: string;
 }
 export const GEO_LANDMARKS: GeoLandmark[] = rawLandmarks.map((l) => ({
   id: l.id,
@@ -66,6 +73,29 @@ export const GEO_LANDMARKS: GeoLandmark[] = rawLandmarks.map((l) => ({
   hz: l.hz,
   height: l.h,
   tint: l.tint,
+  rot: l.rot ?? 0,
+  turn: l.turn ?? 0,
+  node: l.node,
+}));
+
+/** One oriented box per building of the model: centre, half extents (hw along local x), yaw, height, kind (0 plain, 1 glass tower, 2 landmark part, 3 loose box). */
+export interface GeoBuilding {
+  cx: number;
+  cz: number;
+  hw: number;
+  hd: number;
+  rot: number;
+  h: number;
+  k: number;
+}
+export const GEO_BUILDINGS: GeoBuilding[] = (raw.buildings as number[][]).map(([cx, cz, hw, hd, rot, h, k]) => ({
+  cx: Math.round((cx - OX) * 10) / 10,
+  cz: Math.round((cz - OZ) * 10) / 10,
+  hw,
+  hd,
+  rot,
+  h,
+  k,
 }));
 
 export interface Park {
@@ -209,7 +239,7 @@ class Raster {
 
 const W = MAP_BOUNDS.maxX - MAP_BOUNDS.minX;
 const H = MAP_BOUNDS.maxZ - MAP_BOUNDS.minZ;
-const WATER_CS = 2;
+const WATER_CS = 4;
 const rawWater = new Raster(WATER_CS, MAP_BOUNDS.minX, MAP_BOUNDS.minZ, W, H);
 for (const poly of WATER_RINGS) rawWater.fill(poly, 1);
 const canalMask = new Raster(WATER_CS, MAP_BOUNDS.minX, MAP_BOUNDS.minZ, W, H);
@@ -280,7 +310,7 @@ export const WATER_RECTS: WaterRect[] = (() => {
   return out;
 })();
 
-const parkRaster = new Raster(2, MAP_BOUNDS.minX, MAP_BOUNDS.minZ, W, H);
+const parkRaster = new Raster(4, MAP_BOUNDS.minX, MAP_BOUNDS.minZ, W, H);
 for (const p of PARKS) parkRaster.fill([p.p], 1);
 export const isPark = (x: number, z: number) => parkRaster.at(x, z) === 1;
 

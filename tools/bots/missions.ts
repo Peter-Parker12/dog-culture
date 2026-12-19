@@ -45,8 +45,8 @@ const H = (role: any, x: number, z: number) => {
   onBefriend(run, b);
   const done = onBefriend(run, c);
   check('befriend: 3 friends completes with XP', !!done.complete && done.complete.xp === 56, JSON.stringify(done.complete));
-  const mon = newRun('x_friend_9', 0);
-  check('befriend: role filter respected', !onBefriend(mon, a).changed && onBefriend(mon, c).changed);
+  const tour = newRun('x_friend_7', 0); // Tourist Pals
+  check('befriend: role filter respected', !onBefriend(tour, a).changed && onBefriend(tour, b).changed);
 }
 {
   const hs = [H('mailman', 3, 3)];
@@ -132,7 +132,7 @@ for (const c of cars()) vArea.set(districtAt(c.x, c.z), (vArea.get(districtAt(c.
 check('traffic everywhere, within the 30 cap per area', cars().length >= 90 && [...vArea.values()].every((n) => n <= 30 + 4), `${cars().length} vehicles ${JSON.stringify([...vArea])}`);
 const carSnap = new Map(cars().map((c) => [c.id, { x: c.x, z: c.z }]));
 const roles = new Set(humans().map((h) => h.temperament));
-check('all human roles present', ['mailman', 'thief', 'tourist', 'vendor', 'owner', 'neighbor', 'monk', 'student', 'driver'].every((r) => roles.has(r)), [...roles].join(','));
+check('all human roles present', ['mailman', 'thief', 'tourist', 'vendor', 'owner', 'neighbor', 'student', 'driver'].every((r) => roles.has(r)), [...roles].join(','));
 const snap = new Map(humans().map((h) => [h.id, { x: h.x, z: h.z }]));
 await sleep(4000);
 const moved = humans().filter((h) => snap.has(h.id) && Math.hypot(h.x - snap.get(h.id)!.x, h.z - snap.get(h.id)!.z) > 0.5).length;

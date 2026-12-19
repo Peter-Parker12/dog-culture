@@ -1,4 +1,4 @@
-import { HUB_LAYOUT, MAP_BOUNDS, PARKS, ROADS, WATER_RECTS, WORLD_LAYOUT, FOUNTAIN, HUB_SAFE_ZONES } from '@dog/shared';
+import { HUB_LAYOUT, PARKS, ROADS, WATER_RECTS, WORLD_LAYOUT, FOUNTAIN, HUB_SAFE_ZONES } from '@dog/shared';
 import { settings } from './settings';
 
 const SIZE = 180; // css px
@@ -10,19 +10,22 @@ el.width = el.height = Math.round(SIZE * Math.min(devicePixelRatio, 2));
 document.body.appendChild(el);
 const ctx = el.getContext('2d')!;
 
-const MAP_W = MAP_BOUNDS.maxX - MAP_BOUNDS.minX;
-const MAP_H = MAP_BOUNDS.maxZ - MAP_BOUNDS.minZ;
 
-// City base layer, drawn once.
-const base = document.createElement('canvas');
-base.width = Math.ceil(MAP_W * BASE_PPM);
-base.height = Math.ceil(MAP_H * BASE_PPM);
-{
-  const b = base.getContext('2d')!;
+// City base layer: drawn lazily in 256 m tiles around the player (the map is 6.7 x 5.2 km).
+const TILE_M = 256;
+const tiles = new Map<number, HTMLCanvasElement>();
+const tileKey = (tx: number, tz: number) => (tx + 512) * 1024 + (tz + 512);
+const boxHits = (x0: number, z0: number, minX: number, maxX: number, minZ: number, maxZ: number) => maxX > x0 && minX < x0 + TILE_M && maxZ > z0 && minZ < z0 + TILE_M;
+function renderTile(tx: number, tz: number): HTMLCanvasElement {
+  const x0 = tx * TILE_M;
+  const z0 = tz * TILE_M;
+  const c = document.createElement('canvas');
+  c.width = c.height = Math.ceil(TILE_M * BASE_PPM);
+  const b = c.getContext('2d')!;
   b.scale(BASE_PPM, BASE_PPM);
-  b.translate(-MAP_BOUNDS.minX, -MAP_BOUNDS.minZ);
+  b.translate(-x0, -z0);
   b.fillStyle = '#b9b3a4';
-  b.fillRect(MAP_BOUNDS.minX, MAP_BOUNDS.minZ, MAP_W, MAP_H);
+  b.fillRect(x0, z0, TILE_M, TILE_M);
   b.fillStyle = '#6bb05a';
   for (const p of PARKS) {
     b.beginPath();
@@ -32,6 +35,7 @@ base.height = Math.ceil(MAP_H * BASE_PPM);
   }
   b.fillStyle = '#7b6d62';
   for (const h of HUB_LAYOUT.buildings) {
+    if (!boxHits(x0, z0, h.minX, h.maxX, h.minZ, h.maxZ)) continue;
     b.save();
     b.translate(h.cx, h.cz);
     b.rotate(-h.rot); // canvas y points the same way as world z, so a yaw of r turns local x toward (cos r, -sin r)
@@ -40,7 +44,6 @@ base.height = Math.ceil(MAP_H * BASE_PPM);
   }
   b.lineCap = 'round';
   b.lineJoin = 'round';
-  b.strokeStyle = '#4a4f55';
   for (const r of ROADS) {
     b.lineWidth = r.cls === 'pedestrian' ? r.w * 0.6 : r.w;
     b.strokeStyle = r.cls === 'pedestrian' ? '#d9d2c0' : '#4a4f55';
@@ -49,7 +52,7 @@ base.height = Math.ceil(MAP_H * BASE_PPM);
     b.stroke();
   }
   b.fillStyle = '#7fa8c4';
-  for (const r of WATER_RECTS) b.fillRect(r.minX, r.minZ, r.maxX - r.minX, r.maxZ - r.minZ);
+  for (const r of WATER_RECTS) if (boxHits(x0, z0, r.minX, r.maxX, r.minZ, r.maxZ)) b.fillRect(r.minX, r.minZ, r.maxX - r.minX, r.maxZ - r.minZ);
   b.fillStyle = '#e8b04a';
   for (const l of [...HUB_LAYOUT.landmarks, ...WORLD_LAYOUT.districtLandmarks]) {
     if (l.hx <= 0) continue;
@@ -60,11 +63,13 @@ base.height = Math.ceil(MAP_H * BASE_PPM);
     b.restore();
   }
   b.fillStyle = '#2f6b45';
-  for (const c of HUB_LAYOUT.trashCans) b.fillRect(c.x - 1.1, c.z - 1.1, 2.2, 2.2);
-  b.fillStyle = '#6ab0e0';
-  b.beginPath();
-  b.arc(FOUNTAIN.x, FOUNTAIN.z, FOUNTAIN.r, 0, Math.PI * 2);
-  b.fill();
+  for (const t of HUB_LAYOUT.trashCans) if (boxHits(x0, z0, t.x - 2, t.x + 2, t.z - 2, t.z + 2)) b.fillRect(t.x - 1.1, t.z - 1.1, 2.2, 2.2);
+  if (boxHits(x0, z0, FOUNTAIN.x - 5, FOUNTAIN.x + 5, FOUNTAIN.z - 5, FOUNTAIN.z + 5)) {
+    b.fillStyle = '#6ab0e0';
+    b.beginPath();
+    b.arc(FOUNTAIN.x, FOUNTAIN.z, FOUNTAIN.r, 0, Math.PI * 2);
+    b.fill();
+  }
   for (const z of HUB_SAFE_ZONES) {
     b.strokeStyle = '#3fcf6a';
     b.lineWidth = 0.8;
@@ -72,6 +77,17 @@ base.height = Math.ceil(MAP_H * BASE_PPM);
     b.arc(z.x, z.z, z.r, 0, Math.PI * 2);
     b.stroke();
   }
+  return c;
+}
+function tileAt(tx: number, tz: number) {
+  const k = tileKey(tx, tz);
+  let t = tiles.get(k);
+  if (!t) {
+    t = renderTile(tx, tz);
+    tiles.set(k, t);
+    if (tiles.size > 40) tiles.delete(tiles.keys().next().value!);
+  }
+  return t;
 }
 
 export interface MapDot {
@@ -103,7 +119,10 @@ export function drawMinimap(px: number, pz: number, heading: number, dots: MapDo
   ctx.scale(ppm, ppm);
   ctx.translate(-px, -pz);
   ctx.imageSmoothingEnabled = true;
-  ctx.drawImage(base, MAP_BOUNDS.minX, MAP_BOUNDS.minZ, MAP_W, MAP_H);
+  const R = VIEW_M * 0.75;
+  for (let tz = Math.floor((pz - R) / TILE_M); tz <= Math.floor((pz + R) / TILE_M); tz++) {
+    for (let tx = Math.floor((px - R) / TILE_M); tx <= Math.floor((px + R) / TILE_M); tx++) ctx.drawImage(tileAt(tx, tz), tx * TILE_M, tz * TILE_M, TILE_M, TILE_M);
+  }
   const pulse = 0.5 + 0.5 * Math.sin(time * 5);
   for (const p of points) {
     if (p.done) {

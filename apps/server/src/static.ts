@@ -19,7 +19,7 @@ const MIME: Record<string, string> = {
   '.ico': 'image/x-icon',
 };
 
-const TEXT = new Set(['.html', '.js', '.css', '.json', '.svg', '.wasm']);
+const TEXT = new Set(['.html', '.js', '.css', '.json', '.svg', '.wasm', '.glb']);
 const cache = new Map<string, Buffer>();
 
 /** Serves the built client (apps/client/dist) with SPA fallback. Returns null if dist is missing. */
@@ -41,7 +41,7 @@ export function createStaticHandler(root: string) {
     const immutable = file.includes(`${path.sep}assets${path.sep}`);
     const headers: Record<string, string> = {
       'content-type': MIME[ext] ?? 'application/octet-stream',
-      'cache-control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
+      'cache-control': immutable ? 'public, max-age=31536000, immutable' : ext === '.glb' ? 'public, max-age=3600' : 'no-cache',
       vary: 'accept-encoding',
     };
     // Text assets are compressed once and kept in memory (the game bundle shrinks to about a quarter).
@@ -52,7 +52,9 @@ export function createStaticHandler(root: string) {
       let body = cache.get(key);
       if (!body) {
         const raw = fs.readFileSync(file);
-        body = enc === 'br' ? zlib.brotliCompressSync(raw) : zlib.gzipSync(raw, { level: 9 });
+        // The 20 MB city model would take a minute at brotli's top quality: use a quick setting for big files.
+        const big = raw.length > 2_000_000;
+        body = enc === 'br' ? zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: big ? 5 : 11 } }) : zlib.gzipSync(raw, { level: big ? 6 : 9 });
         cache.set(key, body);
       }
       res.writeHead(200, { ...headers, 'content-encoding': enc, 'content-length': String(body.length) });

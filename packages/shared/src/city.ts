@@ -1,4 +1,5 @@
 import {
+  GEO_BUILDINGS,
   GEO_LANDMARKS,
   MAP_BOUNDS,
   PARKS,
@@ -233,51 +234,34 @@ export function generateCity(seed = 20260901): CityLayout {
     return true;
   };
 
-  // ---------------------------------------------------------------- landmarks
-  const kindOf = (k: string): LandmarkKind => k as LandmarkKind;
-  for (const g of GEO_LANDMARKS) {
-    const lm: PlacedLandmark = { id: g.id, name: g.name, kind: kindOf(g.kind), x: g.x, z: g.z, hx: g.hx, hz: g.hz, rot: 0, height: g.height, tint: g.tint };
-    if (g.hx > 0) {
-      // Turn the building to face the nearest street, like every other building.
-      const h0 = nearestRoad(g.x, g.z);
-      let rot = Math.atan2(-h0.tz, h0.tx);
-      if (Math.sin(rot) * (h0.px - g.x) + Math.cos(rot) * (h0.pz - g.z) < 0) rot += Math.PI;
+  // ---------------------------------------------------------------- buildings: one oriented box per building of the model
+  {
+    let bi = 0;
+    for (const g of GEO_BUILDINGS) {
+      let rot = g.rot;
       const quarter = Math.round(rot / (Math.PI / 2)) * (Math.PI / 2);
-      if (Math.abs(rot - quarter) < 0.05) rot = quarter;
-      lm.rot = rot;
-      const fits = (x: number, z: number) => {
-        const o: Obb = { cx: x, cz: z, hw: g.hx + 1.5, hd: g.hz + 1.5, rot };
-        const bb = bboxOf(o, 0);
-        const a = axes(o);
-        for (const i of [-1, 0, 1]) {
-          for (const j of [-1, 0, 1]) {
-            const px = x + a.ux * o.hw * i + a.vx * o.hd * j;
-            const pz = z + a.uz * o.hw * i + a.vz * o.hd * j;
-            if (isWater(px, pz) || roadEdge(px, pz) < 1.5) return false;
-          }
-        }
-        return !hash.hits(bb, 2) && !reserved(bb) && inBounds(bb);
-      };
-      let done = false;
-      for (let r = 0; r <= 40 && !done; r += 2) {
-        for (let a = 0; a < (r === 0 ? 1 : 16) && !done; a++) {
-          const x = g.x + Math.cos((a / 16) * Math.PI * 2) * r;
-          const z = g.z + Math.sin((a / 16) * Math.PI * 2) * r;
-          if (fits(x, z)) {
-            lm.x = Math.round(x * 10) / 10;
-            lm.z = Math.round(z * 10) / 10;
-            done = true;
-          }
-        }
-      }
-      for (const sl of slicesOf({ cx: lm.x, cz: lm.z, hw: g.hx, hd: g.hz, rot }, g.height)) hash.add(sl);
-      // Keep a lane from the front door to the nearest street free of buildings, so it can be reached on foot.
+      if (Math.abs(rot - quarter) < 0.03) rot = quarter; // already square to the grid: stay exactly square
+      const o: Obb = { cx: g.cx, cz: g.cz, hw: g.hw, hd: g.hd, rot };
+      const bb = bboxOf(o, g.h);
+      const floors = Math.max(1, Math.round(g.h / 3.2));
+      const style: BuildingStyle = g.k === 1 ? 'glass' : g.h < 9 ? 'house' : g.h < 24 ? 'shop' : 'stucco';
+      L.buildings.push({ ...bb, id: `b${bi++}`, style, floors, tint: bi % 6, front: 's', cx: g.cx, cz: g.cz, hw: g.hw, hd: g.hd, rot });
+      for (const sl of slicesOf(o, g.h)) hash.add(sl);
+    }
+  }
+
+  // ---------------------------------------------------------------- landmarks (their solid parts are among the buildings)
+  for (const g of GEO_LANDMARKS) {
+    const lm: PlacedLandmark = { id: g.id, name: g.name, kind: g.kind as LandmarkKind, x: g.x, z: g.z, hx: g.hx, hz: g.hz, rot: g.rot, height: g.height, tint: g.tint };
+    if (g.hx > 0) {
+      // The footprint (and the model's mesh) were already turned to face the street by the map generator.
+      // Keep a lane from the front door to the nearest street free of props, so it can be reached on foot.
       const f = frontOf(lm);
       const road = nearestRoad(f.x, f.z);
       if (road.road >= 0 && road.edge < 80) {
-        const dx = road.px - f.x, dz = road.pz - f.z;
-        const len = Math.hypot(dx, dz);
-        for (let t = 0; t < len; t += 3) RES.push({ x: f.x + (dx / len) * t, z: f.z + (dz / len) * t, r: 2.8 });
+        const ex = road.px - f.x, ez = road.pz - f.z;
+        const len = Math.hypot(ex, ez);
+        for (let t = 0; t < len; t += 3) RES.push({ x: f.x + (ex / len) * t, z: f.z + (ez / len) * t, r: 2.8 });
       }
     }
     L.landmarks.push(lm);
@@ -316,122 +300,6 @@ export function generateCity(seed = 20260901): CityLayout {
     L.champion = { x: Math.round(c.x * 10) / 10, z: Math.round(c.z * 10) / 10 };
     RES.push({ x: c.x, z: c.z, r: 4 });
   }
-
-  // ---------------------------------------------------------------- buildings
-  const STEP = 6.5;
-  const dens: Record<DistrictId, number> = { d1: 0.95, d3: 1, binh_thanh: 0.9, d2: 0.5, riverside: 0.85 };
-  const style = (d: DistrictId, r: number): { style: BuildingStyle; floors: number } => {
-    const roll = rng();
-    const fl = (a: number, b: number) => Math.round(rand(a, b));
-    switch (d) {
-      case 'd1':
-        if (r < 420) {
-          if (roll < 0.22) return { style: 'glass', floors: fl(6, 14) };
-          if (roll < 0.45) return { style: 'stucco', floors: fl(4, 7) };
-          if (roll < 0.72) return { style: 'shop', floors: fl(3, 5) };
-          return { style: 'brick', floors: fl(3, 6) };
-        }
-        return roll < 0.5 ? { style: 'tube', floors: fl(3, 5) } : roll < 0.8 ? { style: 'shop', floors: fl(3, 4) } : { style: 'stucco', floors: fl(4, 6) };
-      case 'd3':
-        return roll < 0.55 ? { style: 'tube', floors: fl(3, 5) } : roll < 0.7 ? { style: 'house', floors: fl(2, 3) } : roll < 0.9 ? { style: 'shop', floors: fl(3, 4) } : { style: 'stucco', floors: fl(3, 5) };
-      case 'binh_thanh':
-        return roll < 0.4 ? { style: 'tube', floors: fl(2, 4) } : roll < 0.65 ? { style: 'house', floors: fl(2, 3) } : roll < 0.8 ? { style: 'warehouse', floors: fl(1, 2) } : roll < 0.93 ? { style: 'shop', floors: fl(2, 4) } : { style: 'glass', floors: fl(8, 16) };
-      case 'd2':
-        return roll < 0.18 ? { style: 'glass', floors: fl(10, 22) } : roll < 0.5 ? { style: 'warehouse', floors: fl(1, 2) } : roll < 0.8 ? { style: 'shop', floors: fl(2, 4) } : { style: 'house', floors: fl(2, 3) };
-      default:
-        return roll < 0.45 ? { style: 'tube', floors: fl(3, 5) } : roll < 0.7 ? { style: 'shop', floors: fl(2, 4) } : roll < 0.85 ? { style: 'warehouse', floors: fl(1, 2) } : { style: 'house', floors: fl(2, 3) };
-    }
-  };
-  let bi = 0;
-  const CLEAR = 1.8;
-  const obbs: Obb[] = [];
-  const bhash = new RectHash();
-  const pendingSlices: AABB[] = [];
-  /** Footprint (corners, edge midpoints, centre) clear of roads, water and parks. */
-  const footClear = (o: Obb): boolean => {
-    const a = axes(o);
-    for (const i of [-1, 0, 1]) {
-      for (const j of [-1, 0, 1]) {
-        const x = o.cx + a.ux * o.hw * i + a.vx * o.hd * j;
-        const z = o.cz + a.uz * o.hw * i + a.vz * o.hd * j;
-        if (isWater(x, z) || isPark(x, z) || roadEdge(x, z) < CLEAR) return false;
-      }
-    }
-    return true;
-  };
-  const footFree = (o: Obb, height: number): boolean => {
-    const bb = bboxOf(o, height);
-    if (!inBounds(bb) || reserved(bb) || hash.hits(bb, 0.6) || !footClear(o)) return false;
-    for (const i of bhash.query(bb, 2)) if (obbOverlap(o, obbs[i], 1.4)) return false;
-    return true;
-  };
-  // Two interleaved passes: the second fills the gaps the first left between buildings.
-  for (const pass of [0, 1]) for (let gx = MAP_BOUNDS.minX + 6 + pass * STEP * 0.5; gx < MAP_BOUNDS.maxX - 6; gx += STEP) {
-    for (let gz = MAP_BOUNDS.minZ + 6 + pass * STEP * 0.5; gz < MAP_BOUNDS.maxZ - 6; gz += STEP) {
-      const x = gx + rand(-1.4, 1.4);
-      const z = gz + rand(-1.4, 1.4);
-      if (isWater(x, z) || isPark(x, z)) continue;
-      const hit = nearestRoad(x, z);
-      if (hit.edge > 70) continue;
-      const d = districtAt(x, z);
-      const p = (hit.edge < 14 ? 0.95 : hit.edge < 30 ? 0.8 : 0.35) * dens[d];
-      if (rng() > p) continue;
-      // Orientation: facade parallel to the street, door facing it.
-      let rot = Math.atan2(-hit.tz, hit.tx);
-      const vx = Math.sin(rot), vz = Math.cos(rot);
-      if (vx * (hit.px - x) + vz * (hit.pz - z) < 0) rot += Math.PI;
-      const quarter = Math.round(rot / (Math.PI / 2)) * (Math.PI / 2);
-      if (Math.abs(rot - quarter) < 0.05) rot = quarter; // street already on the grid: stay exactly square
-      const st = style(d, Math.hypot(x, z));
-      const narrow = st.style === 'tube' || st.style === 'shop' || st.style === 'house';
-      const fw = st.style === 'glass' ? rand(7, 9) : narrow ? rand(4.2, 6) : rand(6, 9);
-      const dp = st.style === 'glass' ? rand(8, 10) : narrow ? rand(8, 11) : rand(7, 10);
-      const floors = st.floors;
-      const height = st.style === 'house' ? floors * 3 + 0.5 : Math.max(floors * (st.style === 'tube' ? 3.4 : 3.2), st.style === 'shop' || st.style === 'tube' ? 4.4 : 3.2);
-      // Small lots first try a smaller footprint.
-      let sc = 1;
-      const at = (cx: number, cz: number): Obb => ({ cx, cz, hw: (fw * Math.max(sc, 0.8)) / 2, hd: (dp * sc) / 2, rot });
-      let o = at(x, z);
-      let fits = false;
-      for (sc of [1, 0.75, 0.55]) {
-        o = at(x, z);
-        if (footFree(o, height)) {
-          fits = true;
-          break;
-        }
-      }
-      if (!fits) continue;
-      // Slide toward the street so the shopfronts line the kerb.
-      const sx = Math.sin(rot), sz = Math.cos(rot);
-      for (let k = 0; k < 14; k++) {
-        const n = at(o.cx + sx * 0.6, o.cz + sz * 0.6);
-        if (!footFree(n, height)) break;
-        o = n;
-      }
-      const bb = bboxOf(o, height);
-      const shop = st.style === 'shop' || st.style === 'tube';
-      const front: Side = Math.abs(sx) > Math.abs(sz) ? (sx > 0 ? 'e' : 'w') : sz > 0 ? 's' : 'n';
-      L.buildings.push({
-        ...bb,
-        id: `b${bi++}`,
-        style: st.style,
-        floors,
-        tint: Math.floor(rng() * 6),
-        front,
-        cx: o.cx,
-        cz: o.cz,
-        hw: o.hw,
-        hd: o.hd,
-        rot: o.rot,
-        sign: shop ? pick(SHOP_SIGNS) : undefined,
-        awning: shop ? Math.floor(rng() * 5) : undefined,
-      });
-      obbs.push(o);
-      bhash.add(bb);
-      pendingSlices.push(...slicesOf(o, height));
-    }
-  }
-  for (const sl of pendingSlices) hash.add(sl);
 
   // ---------------------------------------------------------------- park: trees, statue, agility course
   const polyInfo = PARKS.map((p) => {
@@ -474,10 +342,10 @@ export function generateCity(seed = 20260901): CityLayout {
   }
   RES.push({ x: L.park.x, z: L.park.z, r: 6 });
   hash.add(box(L.park.x, L.park.z, 1.6, 1.6, 5)); // statue plinth
-  for (let gx = MAP_BOUNDS.minX; gx < MAP_BOUNDS.maxX; gx += 8) {
-    for (let gz = MAP_BOUNDS.minZ; gz < MAP_BOUNDS.maxZ; gz += 8) {
-      const x = gx + rand(-2, 2), z = gz + rand(-2, 2);
-      if (!isPark(x, z) || roadEdge(x, z) < 3 || rng() > 0.45) continue;
+  for (let gx = MAP_BOUNDS.minX; gx < MAP_BOUNDS.maxX; gx += 12) {
+    for (let gz = MAP_BOUNDS.minZ; gz < MAP_BOUNDS.maxZ; gz += 12) {
+      const x = gx + rand(-3, 3), z = gz + rand(-3, 3);
+      if (!isPark(x, z) || roadEdge(x, z) < 3 || rng() > 0.4) continue;
       if (Math.hypot(x - L.park.x, z - L.park.z) < 30) continue;
       if (tryAdd(box(x, z, 0.3, 0.3, 4), 1.2)) L.trees.push({ x, z, rot: rng() * 6.28, variant: Math.floor(rng() * 3) });
     }
@@ -514,7 +382,7 @@ export function generateCity(seed = 20260901): CityLayout {
     const rot = (s: { dx: number; dz: number }) => Math.atan2(s.dx, s.dz);
     for (const s of sampleAlong(road.p, 36, rand(0, 20))) {
       const r = Math.hypot(s.x, s.z);
-      if (r > 520 || r < 30) continue;
+      if (r > 1200 || r < 30) continue;
       const roll = rng();
       const side = rng() < 0.5 ? 1 : -1;
       if (roll < 0.2) {

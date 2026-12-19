@@ -21,6 +21,7 @@ import {
 } from '@dog/shared';
 import { TEMPERAMENT_COLOR, animateDog, animateHuman, createDogMesh, createHumanMesh, setHpBar, type DogView } from './dogMesh';
 import { buildHub } from './hub';
+import { loadCityModel } from './world/cityModel';
 import { settings, changed, onSettingsChange } from './settings';
 import { initSettingsUi } from './settingsUi';
 import { initMissionBoard } from './missionBoard';
@@ -47,8 +48,23 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
 document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(65, innerWidth / innerHeight, 0.25, 1600);
+const camera = new THREE.PerspectiveCamera(65, innerWidth / innerHeight, 0.25, 3200);
 const hub = buildHub(scene);
+// The city model is big (about 20 MB): it loads while the connection is made, and the loading screen waits for it.
+let cityReady = false;
+loadCityModel(`${import.meta.env.BASE_URL}map/hcm.glb`, (f) => {
+  const msg = document.getElementById('loadmsg');
+  if (msg) msg.textContent = `Loading the city… ${Math.round(f * 100)}%`;
+})
+  .then((g) => {
+    scene.add(g);
+    cityReady = true;
+  })
+  .catch((e) => {
+    console.error('city model failed to load', e);
+    const msg = document.getElementById('loadmsg');
+    if (msg) msg.textContent = 'Could not load the city model. Reload the page to try again.';
+  });
 addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
   camera.aspect = innerWidth / innerHeight;
@@ -689,7 +705,7 @@ renderer.compile(scene, camera);
     setTimeout(() => loading?.remove(), 600);
   };
   let frames = 0;
-  const wait = () => (room || ++frames > 600 ? (frames = 0, requestAnimationFrame(() => requestAnimationFrame(finish))) : requestAnimationFrame(wait));
+  const wait = () => ((room && cityReady) || ++frames > 3600 ? (frames = 0, requestAnimationFrame(() => requestAnimationFrame(finish))) : requestAnimationFrame(wait));
   requestAnimationFrame(wait);
 }
 requestAnimationFrame(frame);

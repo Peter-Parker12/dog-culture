@@ -235,10 +235,9 @@ function buildBuilding(parent: THREE.Object3D, b: BuildingDef, rim: Inst[], unit
 // ------------------------------------------------------------------ main
 import { buildCityGround } from './world/outskirts';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { buildLandmarks } from './world/landmarks';
 
 export function buildHub(scene: THREE.Scene): HubHandle {
-  scene.fog = new THREE.Fog(FOG_COLOR, 140, 560);
+  scene.fog = new THREE.Fog(FOG_COLOR, 260, 1500);
 
   // ---- sky
   const sky = new THREE.Mesh(
@@ -286,13 +285,7 @@ export function buildHub(scene: THREE.Scene): HubHandle {
   sc.left = -75; sc.right = 75; sc.top = 75; sc.bottom = -75; sc.near = 10; sc.far = 320;
   scene.add(sun, sun.target);
 
-  // ---- ground: grass beyond the map; the city (paving, streets, parks, water, buildings) comes from buildCityGround
-  const far = new THREE.Mesh(new THREE.PlaneGeometry(6400, 6400), new THREE.MeshStandardMaterial({ map: repeated(grassTexture, 900, 900), roughness: 1, color: 0xb8d09a }));
-  far.rotation.x = -Math.PI / 2;
-  far.position.set(0, -0.06, 0);
-  far.receiveShadow = true;
-  scene.add(far);
-
+  // The ground, streets, parks, river, buildings and landmarks come from the city model (world/cityModel.ts).
   const world = new THREE.Group();
   scene.add(world);
   const city = buildCityGround({ world, scene, flat, flatMat, repeated });
@@ -350,20 +343,6 @@ export function buildHub(scene: THREE.Scene): HubHandle {
     g.rotation.y = s.rot;
     world.add(g);
   });
-
-  // ---- buildings
-  const rim: Inst[] = [];
-  const units: Inst[] = [];
-  const tanks: Inst[] = [];
-  const details = new THREE.Group();
-  world.add(details);
-  // Shopfront details (awnings, signs, AC units) only where the player starts; the rest is merged boxes.
-  for (const b of HUB_LAYOUT.buildings) if (Math.hypot((b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2) < 300) buildBuilding(details, b, rim, units, tanks);
-  mergeStatic(details);
-  const unit = new THREE.BoxGeometry(1, 1, 1);
-  instanced(world, unit, new THREE.MeshStandardMaterial({ color: 0xd9d6cf, roughness: 0.9 }), rim);
-  instanced(world, unit, new THREE.MeshStandardMaterial({ color: 0x9aa0a5, roughness: 0.7, metalness: 0.3 }), units);
-  instanced(world, new THREE.CylinderGeometry(1.1, 1.1, 2.2, 12), new THREE.MeshStandardMaterial({ color: 0x8a6a4a, roughness: 0.9 }), tanks);
 
   // ---- props (instanced)
   const L = HUB_LAYOUT;
@@ -566,8 +545,6 @@ export function buildHub(scene: THREE.Scene): HubHandle {
     world.add(mesh);
   }
 
-  // ---- everything outside the city: suburbs, forest, farmland, rivers, mountains
-  buildLandmarks(world);
 
   // ---- per-frame
   const jet = fountain.getObjectByName('fountain-jet') as THREE.Mesh;
